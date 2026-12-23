@@ -2,6 +2,11 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.24.3
+
+- A small release to test updating from inside the plugin.
+- Fixed: the message after a failed update pointed to a button that no longer exists.
+
 ## 0.24.2
 
 - Update from inside the plugin: it looks for a new version once a day, and one press installs it. You can also let it update by itself, which is off by default. If a new version does not start, the old one comes back.

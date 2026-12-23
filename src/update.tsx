@@ -51,7 +51,7 @@ export function Updates({ Press, fail }: { Press: FC<any>; fail: (title: string,
   return (
     <PanelSection title="Updates">
       <PanelSectionRow><Field label={`Version ${update.version}`} description={state} /></PanelSectionRow>
-      {update.bad && update.bad === update.new && <PanelSectionRow><Field label={`Version ${update.bad} did not start`} description="The version before it was put back. Please create a report under System check." /></PanelSectionRow>}
+      {update.bad && update.bad === update.new && <PanelSectionRow><Field label={`Version ${update.bad} did not start`} description="The version before it was put back. Please tell us with Send feedback." /></PanelSectionRow>}
       {update.new && update.notes.length > 0 && <PanelSectionRow><Field label="What's new" description={<>{update.notes.map((note, i) => <div key={i}>• {note}</div>)}</>} /></PanelSectionRow>}
       <PanelSectionRow>
         <Press layout="below" disabled={!!busy || update.busy} onClick={update.new ? start : check}
