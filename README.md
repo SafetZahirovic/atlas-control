@@ -23,7 +23,9 @@ Everything is in Steam's quick access menu, in five tabs. Switch between them wi
 - **Download with screen off:** while Steam downloads, the power button turns the screen off instead of putting the Atlas to sleep. It then uses at most 8 W, turns the joystick lights off (and the back light, with custom lighting on), and sleeps when Steam is done or the battery drops below 20 %. Press the button again to see the progress, and any other button 4 times to go back to Steam
 - **Status:** fan speeds, CPU temperature, power use, power limits, graphics load and clock, and what holds the graphics back
 - **Watts in the overlay:** CPU and GPU power in Steam's performance overlay
-- **System check:** shows what works on your system and writes a report to share
+- **Updates** from inside the plugin with one press, or by itself if you turn that on. The old version comes back if a new one does not start
+- **System check:** shows what works on your system
+- **Feedback:** report a problem or share an idea from inside the plugin; it becomes an issue on GitHub
 
 Download mode, before the screen goes dark and when you press the power button again (preview with an example game):
 
@@ -88,8 +90,21 @@ Download mode, before the screen goes dark and when you press the power button a
 
 "Expected" means that the parts it needs should be there, not that somebody tried it. Features that can't work on your system say why.
 
-**Please help testing:** open the plugin, open *System check* at the bottom of the first tab, choose *Check this system*, and post the report in an issue.
-It holds no names, addresses or serial numbers.
+**Please help testing:** tell what works and what doesn't with *Send feedback* at the bottom of the first tab.
+
+### Something doesn't work?
+
+1. Make it happen again, and don't restart yet.
+2. Choose *Send feedback*, and answer a few questions.
+3. Look through what will be sent. Everybody can read it on GitHub.
+4. Choose *Send to GitHub*, and enter the code on your phone. You need a GitHub account. Without one, choose *Save as a file*.
+
+It holds the system check, your settings, hardware details and the latest logs. User and device names, addresses and keys are taken out. The plugin sends nothing by itself, and forgets your GitHub sign-in as soon as the issue is made. That sign-in can only be used for issues in this repository.
+If the plugin doesn't open, run this in a terminal and attach the file it makes:
+
+```bash
+bash -c '{ head -4 /etc/os-release; uname -r; cd ~/homebrew/logs/"Atlas Control" && { cat system-check.txt; ls -t *.log | head -4 | while read -r f; do echo "== $f"; tail -n 60 "$f"; done; }; echo "== Decky"; journalctl -u plugin_loader -b -o cat --no-pager | grep -v -e inotify -e wsrouter | tail -n 200; } 2>&1 | sed "s/$USER/USER/g" > ~/atlas-report.txt; echo "Saved: ~/atlas-report.txt"'
+```
 
 ## Install
 
@@ -98,6 +113,8 @@ Copy the zip to the device, then:
 ```
 sudo unzip -o atlas-control-VERSION.zip -d ~/homebrew/plugins/ && sudo systemctl restart plugin_loader
 ```
+
+From 0.24.2 on, later versions can be installed in the plugin itself: *Updates* at the bottom of the first tab. It looks for a new version on GitHub once a day.
 
 Only use one program at a time for power limits, fans and lights. Turn those off in SimpleDeckyTDP, PowerControl, HueSync and similar plugins.
 

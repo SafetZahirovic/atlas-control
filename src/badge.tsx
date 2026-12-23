@@ -1,6 +1,7 @@
 import { Router, appDetailsHeaderClasses, findClassModule } from "@decky/ui";
 import { addEventListener, callable, removeEventListener, routerHook } from "@decky/api";
 import { Component, ReactNode, useEffect, useRef, useState } from "react";
+import { problem } from "./log";
 import { createPortal } from "react-dom";
 
 const NAME = "AtlasControlXessBadge";
@@ -8,7 +9,7 @@ const hasXess = callable<[number], boolean>("xess_badge");
 const getGames = callable<[], number[]>("xess_games");
 const open = new Set<() => void>();
 let games = new Set<number>(); // empty while the badges are off
-const loadGames = async () => { try { games = new Set(await getGames()); } catch (e) { console.error("Atlas Control: no XeSS list", e); } };
+const loadGames = async () => { try { games = new Set(await getGames()); } catch (e) { problem("no XeSS list", e); } };
 /** After the setting or the list changed. */
 export const refreshBadge = () => { loadGames(); open.forEach((look) => look()); };
 
@@ -59,7 +60,7 @@ function clearCovers(page?: Document) {
 class Safe extends Component<{ children: ReactNode }, { broken: boolean }> {
   state = { broken: false };
   static getDerivedStateFromError() { return { broken: true }; }
-  componentDidCatch(e: unknown) { console.error("Atlas Control: no XeSS badge", e); }
+  componentDidCatch(e: unknown) { problem("no XeSS badge", e); }
   render() { return this.state.broken ? null : this.props.children; }
 }
 
@@ -123,7 +124,7 @@ function Finder() {
       const picture = page && name ? page.getElementsByClassName(name)[0] : undefined;
       const appid = picture?.parentElement ? gameOf(picture) : 0;
       setFound((old) => (!picture || !appid ? null : old?.picture === picture && old.appid === appid ? old : { picture, appid }));
-      try { if (page && covers) markCovers(page); } catch (e) { covers = false; console.error("Atlas Control: no XeSS badges in the library", e); }
+      try { if (page && covers) markCovers(page); } catch (e) { covers = false; problem("no XeSS badges in the library", e); }
     };
     const id = window.setInterval(look, 500);
     look();

@@ -12,15 +12,20 @@ import asyncio
 import fcntl
 import json
 import os
+import platform
+import pwd
 import re
 import select
 import struct
 import subprocess
+import threading
 import time
 
 import decky
 import atlas_buttons as buttons
+import atlas_feedback as feedback
 import atlas_power as power
+import atlas_report as report
 import atlas_rumble as rumble
 import atlas_screen as screen
 from atlas_overlay import Overlay
@@ -28,7 +33,9 @@ import atlas_system as system
 import atlas_vrr as vrr
 from atlas_keys import Keyboard
 from atlas_optiscaler import Optiscaler
+from atlas_feedback import Feedback, compose
 from atlas_games import XessGames
+from atlas_update import Updater
 from atlas_xess import Xess
 
 REPORT_ID = 0xA0
@@ -347,8 +354,11 @@ class Plugin:
         next_check = next_games = time.monotonic() + 60  # let the network come up first
         self.games = XessGames(decky.DECKY_PLUGIN_SETTINGS_DIR)
         self.games_task, looked = None, False
+        self.feedback, self.draft = Feedback(decky.DECKY_USER), None
+        self.updater = Updater(decky.DECKY_USER, os.path.dirname(os.path.abspath(__file__)))
+        self.update_lock, self.update_task, next_update = asyncio.Lock(), None, next_check
         self.original = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "original-lighting.bin")
-        self.settings = {"keep": False, "mode": None, "lights": dict(DEFAULT_LIGHTS), "strength": None, "soft": 0, "overlay": False, "vrr": False, "screen_off": False, "badge": True, "collections": [], "buttons": None,
+        self.settings = {"keep": False, "mode": None, "lights": dict(DEFAULT_LIGHTS), "strength": None, "soft": 0, "overlay": False, "vrr": False, "screen_off": False, "badge": True, "collections": [], "auto_update": False, "bad_update": None, "buttons": None,
                          "custom": {"watts": 15, "boost": 15, "speed": "balanced"}, "fan": "auto", "boot": None, "stock": None}
         self.meter, self.gpu = power.Meter(), power.Graphics()
         self.rumble_pad, self.softener, self.pad_strength = None, rumble.Softener(), 50
@@ -396,6 +406,14 @@ class Plugin:
         shake = 5
         relight, asleep = 5, self._time_asleep()  # attempts left; the gamepad can appear late
         last_error = None
+        try:
+            await asyncio.to_thread(self.updater.started)
+            if self.updater.failed:
+                decky.logger.error("update to %s did not start, went back to %s", self.updater.failed, self.updater.version)
+                self.settings["bad_update"] = self.updater.failed  # not again by itself
+                self._save()
+        except Exception as e:
+            decky.logger.warning("update: %s", e)
         while True:
             try:
                 await self._enforce()
@@ -429,7 +447,58 @@ class Plugin:
                 next_games = time.monotonic() + 3600
                 self.games_task = asyncio.create_task(self._refresh_games(not looked))
                 looked = True
+            if self.supported and time.monotonic() > next_update and (not self.update_task or self.update_task.done()):
+                next_update = time.monotonic() + 24 * 3600
+                self.update_task = asyncio.create_task(self._look_for_update())
             await asyncio.sleep(RECHECK_SECONDS)
+
+    async def _look_for_update(self):
+        try:
+            async with self.update_lock:
+                await asyncio.to_thread(self.updater.check)
+        except Exception as e:
+            decky.logger.info("looking for an update: %s", e)
+            return
+        new = self.updater.status()["new"]
+        if new and not self.settings["auto_update"]:
+            await decky.emit("plugin_update", new)
+
+    async def get_update(self, look=False):
+        """look: ask GitHub now, instead of the daily check"""
+        if look and self.supported and not self.update_lock.locked():
+            try:
+                async with self.update_lock:
+                    await asyncio.to_thread(self.updater.check)
+            except Exception:
+                pass  # in the status
+        return {**self.updater.status(), "auto": self.settings["auto_update"], "bad": self.settings["bad_update"], "busy": self.update_lock.locked()}
+
+    async def set_auto_update(self, on):
+        self.settings["auto_update"] = bool(on)
+        self._save()
+        return {"ok": True, "error": None}
+
+    async def install_update(self, by_itself=False):
+        """Restarts Decky. The old version comes back if the new one does not start."""
+        if not self.supported:
+            return {"ok": False, "error": "not supported"}
+        if self.update_lock.locked():
+            return {"ok": False, "error": "already busy"}
+        busy = ("a download with the screen off" if self.screen_task and not self.screen_task.done()
+                else "the XeSS XMX driver" if self.xess_task is not None else "OptiScaler" if self.opti_lock.locked()
+                else "new buttons being tried" if self.button_trial else None)
+        if busy:
+            return {"ok": False, "error": f"busy with {busy}. Try again later"}
+        if by_itself and (not self.settings["auto_update"] or self.updater.status()["new"] in (None, self.settings["bad_update"])):
+            return {"ok": False, "error": "nothing to do"}
+        async with self.update_lock:
+            try:
+                await asyncio.to_thread(self.updater.install)
+            except Exception as e:
+                decky.logger.error("update: %s", e)
+                return {"ok": False, "error": str(e) or type(e).__name__}
+        decky.logger.info("updating to %s", self.updater.latest["version"])
+        return {"ok": True, "error": None}
 
     async def _refresh_games(self, look):
         """The XeSS list: once a week from GitHub, and once per start from the installed games."""
@@ -825,8 +894,9 @@ class Plugin:
             await self.screen_task
         self.button_watch.cancel()
         self.limit_watch.cancel()
-        if self.games_task:
-            self.games_task.cancel()
+        for task in (self.games_task, self.update_task):
+            if task:
+                task.cancel()
         await asyncio.to_thread(self.overlay.stop)
         async with self.button_lock:
             await self._undo_buttons()
@@ -835,6 +905,7 @@ class Plugin:
                     await asyncio.to_thread(buttons.pause, self.settings["buttons"])
                 except Exception as e:
                     decky.logger.warning("buttons: %s", e)
+        self.feedback.cancel()
         self.keyboard.close()
         await asyncio.to_thread(self.softener.close)
         self.opti.stop()
@@ -1163,6 +1234,72 @@ class Plugin:
         except OSError:
             file = None
         return {"system": system.name()[1], "checks": checks, "file": file}
+
+    async def _report(self, panel):
+        """Everything needed to look into a problem. Also on other devices."""
+        async def checks():
+            async with self.lock, self.light_lock:
+                return await asyncio.to_thread(self._check)
+
+        async def tried(job, seconds):
+            try:
+                return await asyncio.wait_for(job, seconds)
+            except Exception as e:  # what is broken must not keep the report from being made
+                return e
+
+        found = await tried(checks(), 30) if self.supported else []
+        if isinstance(found, Exception):
+            found = [{"name": "System check", "ok": False, "note": str(found) or type(found).__name__}]
+        state = await tried(self.get_state(), 10)
+        if isinstance(state, Exception):
+            state = {"failed": str(state) or type(state).__name__}
+        return await asyncio.to_thread(report.build, getattr(decky, "DECKY_PLUGIN_VERSION", "?"), found, self.settings, state,
+                                       decky.DECKY_PLUGIN_LOG_DIR, os.path.dirname(os.path.abspath(__file__)), decky.DECKY_USER,
+                                       decky.DECKY_USER_HOME, getattr(decky, "DECKY_VERSION", "?"), panel)
+
+    async def feedback_write(self, answers, panel):
+        """-> what would be sent, word for word. Nothing leaves the device here."""
+        try:
+            if not isinstance(answers, dict):
+                raise ValueError("unexpected answers")
+            panel = [str(line)[:300] for line in panel[-40:]] if isinstance(panel, list) else []
+            text = await self._report(panel) if answers.get("kind") == "problem" else ""
+            self.draft = compose(answers, text, getattr(decky, "DECKY_PLUGIN_VERSION", "?"), system.name()[1],
+                                 lambda t: report.clean(t, decky.DECKY_USER, platform.node()))
+        except Exception as e:
+            return {"ok": False, "error": str(e) or type(e).__name__, "title": "", "body": "", "can_send": False}
+        return {"ok": True, "error": None, "title": self.draft[0], "body": self.draft[1], "can_send": bool(feedback.CLIENT_ID)}
+
+    async def feedback_save(self):
+        """The same as a file in the user's home folder"""
+        try:
+            if not self.draft:
+                raise RuntimeError("nothing written yet")
+            user = pwd.getpwnam(decky.DECKY_USER)
+            file = await asyncio.to_thread(report.write, decky.DECKY_USER_HOME, "\n\n".join(self.draft), user.pw_uid, user.pw_gid)
+        except Exception as e:
+            decky.logger.error("feedback file: %s", e)
+            return {"ok": False, "error": str(e) or type(e).__name__, "file": None}
+        return {"ok": True, "error": None, "file": file}
+
+    async def feedback_send(self):
+        """Exactly the text that feedback_write showed"""
+        try:
+            if not self.draft:
+                raise RuntimeError("nothing written yet")
+            run, job = await asyncio.to_thread(self.feedback.start, *self.draft)
+        except Exception as e:
+            decky.logger.error("feedback: %s", e)
+            return {"ok": False, "error": str(e) or type(e).__name__}
+        threading.Thread(target=self.feedback.wait, args=(run, job), daemon=True).start()
+        return {"ok": True, "error": None}
+
+    async def feedback_state(self):
+        state = self.feedback.state
+        return {**state, "left": max(0, round(state["until"] - time.time()))} if "until" in state else state
+
+    async def feedback_cancel(self):
+        self.feedback.cancel()
 
     async def set_keep(self, keep):
         async with self.lock:

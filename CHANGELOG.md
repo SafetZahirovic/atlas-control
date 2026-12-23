@@ -2,6 +2,12 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.24.2
+
+- Update from inside the plugin: it looks for a new version once a day, and one press installs it. You can also let it update by itself, which is off by default. If a new version does not start, the old one comes back.
+- Send feedback from inside the plugin: describe a problem or an idea, see exactly what will be sent, and it becomes an issue on GitHub. You sign in with a code on your phone, and the plugin forgets it afterwards. You can also save it as a file.
+- Problem reports hold the system check, your settings, hardware details and the latest logs. User and device names, addresses and keys are taken out.
+
 ## 0.22.0
 
 - Games known to support XeSS get an XeSS badge on their cover in the library and on their page in Steam, installed or not. You can turn it off in the OptiScaler tab.

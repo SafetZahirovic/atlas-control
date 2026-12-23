@@ -2,11 +2,7 @@
 name: Does it work on my system?
 about: Report what works on SteamOS, CachyOS, Bazzite or another system
 ---
-**Report from "Check this system"** (also saved in `~/homebrew/logs/Atlas Control/system-check.txt`):
-
-```
-paste here
-```
+**Report** (Send feedback > Save as a file; attach `atlas-report.txt` from your home folder):
 
 **What I tried**
 - [ ] Power modes change the watts in a game

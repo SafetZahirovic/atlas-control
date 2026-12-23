@@ -1,0 +1,53 @@
+name: Something doesn't work
+description: Report a problem with Atlas Control
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: when
+    attributes:
+      label: When did it happen?
+      description: Roughly, so it can be found in the log.
+      placeholder: Today at 20:03
+    validations:
+      required: true
+  - type: dropdown
+    id: often
+    attributes:
+      label: How often?
+      options:
+        - Every time
+        - Sometimes
+        - Once
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Bazzite
+        - CachyOS
+        - SteamOS
+        - Another one
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: |
+        It is easier from inside the plugin: Send feedback, at the bottom of the first tab. There you can also choose Save as a file. Then drag atlas-report.txt from your home folder in here.
+        If the plugin doesn't open, the README has a command that makes the file.
+    validations:
+      required: true
+  - type: input
+    id: others
+    attributes:
+      label: Other tools for power, fans or buttons
+      placeholder: Handheld Daemon, SimpleDeckyTDP, ...

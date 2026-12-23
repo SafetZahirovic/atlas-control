@@ -1,9 +1,12 @@
 import { ButtonItem, ColorPickerModal, ConfirmModal, DialogButton, Field, Focusable, GamepadButton, Menu, MenuItem, PanelSection, PanelSectionRow, Router, SliderField, ToggleField, showContextMenu, showModal, staticClasses, useQuickAccessVisible } from "@decky/ui";
 import { addEventListener, callable, definePlugin, removeEventListener, toaster } from "@decky/api";
 import { ReactNode, useEffect, useRef, useState } from "react";
+import { note, problem } from "./log";
 import { FaChevronDown, FaChevronUp, FaFan, FaGamepad, FaLightbulb, FaMicrochip, FaTachometerAlt } from "react-icons/fa";
 import { addBadge, refreshBadge } from "./badge";
 import { CollectionSwitch, watchCollection } from "./collection";
+import { Feedback } from "./feedback";
+import { Updates, watchUpdates } from "./update";
 import { switchOverrides } from "./launch";
 import { Overview, Splash } from "./splash";
 
@@ -82,7 +85,7 @@ const optiSwitch = callable<[number, string, boolean], Reply<unknown>>("opti_swi
 const pressKey = callable<[number], Reply<null>>("press_key");
 const optiStep = callable<[], string | null>("opti_step");
 
-const fail = (what: string, r: Result) => { if (!r.ok) toaster.toast({ title: "Atlas Control", body: `${what}: ${r.error}` }); };
+const fail = (what: string, r: Result) => { if (!r.ok) note(`${what}: ${r.error}`); if (!r.ok) toaster.toast({ title: "Atlas Control", body: `${what}: ${r.error}` }); };
 
 type Option = { data: any; label: string };
 
@@ -446,7 +449,6 @@ function SystemCheck() {
         </PanelSectionRow>
         {result && <PanelSectionRow><Field label="System">{result.system}</Field></PanelSectionRow>}
         {result?.checks.map((c) => <PanelSectionRow key={c.name}><Field label={c.name} description={c.note || undefined}>{c.ok ? "Works" : "Not here"}</Field></PanelSectionRow>)}
-        {result?.file && <PanelSectionRow><Field label="Report to share" description={result.file} /></PanelSectionRow>}
       </Accordion>
     </PanelSection>
   );
@@ -473,7 +475,7 @@ function Battery({ limit }: { limit: number }) {
 
 function XessPanel() {
   const [x, setX] = useState<Xess | null>(null);
-  const refresh = async () => { if (!shown) return; try { setX(await getXess()); } catch (e) { console.error("Atlas Control", e); } };
+  const refresh = async () => { if (!shown) return; try { setX(await getXess()); } catch (e) { problem("panel", e); } };
   useEffect(() => {
     refresh();
     const id = window.setInterval(refresh, 2000);
@@ -586,7 +588,7 @@ function useLive(appid: number | null) {
     let stop = false;
     let timer = 0;
     const next = async () => {
-      try { if (shown) await ask(); } catch (e) { console.error("Atlas Control", e); }
+      try { if (shown) await ask(); } catch (e) { problem("panel", e); }
       if (!stop) timer = window.setTimeout(next, 3000);
     };
     next();
@@ -1007,7 +1009,7 @@ function Content() {
       const s = await getState();
       if (alive.current) setState(s);
     } catch (e) {
-      console.error("Atlas Control", e);
+      problem("panel", e);
     }
   };
 
@@ -1094,6 +1096,8 @@ function Content() {
         </Accordion>
       </PanelSection>
       <SystemCheck />
+      <Feedback Press={Press} />
+      <Updates Press={Press} fail={fail} />
       </>}
       {tab === "lights" && state.lights && <Lighting saved={state.lights} onSave={(lights) => save({ lights })} />}
       {tab === "controls" && <><Buttons /><Vibration saved={state.rumble ?? 50} savedSoft={state.soft ?? 0} onSave={(rumble, soft) => save({ rumble, soft })} /></>}
@@ -1128,12 +1132,13 @@ export default definePlugin(() => {
   const stopWatching = watchDownloads();
   const removeBadge = addBadge();
   const stopCollection = watchCollection();
+  const stopUpdates = watchUpdates();
   return {
     name: "Atlas Control",
     titleView: <div className={staticClasses.Title} style={{ display: "flex", alignItems: "center", gap: 8 }}><AtlasIcon />Atlas Control</div>,
     alwaysRender: true, // otherwise a menu on top of the panel makes Decky build it again from the start
     content: <Content />,
     icon: <AtlasIcon />,
-    onDismount() { removeEventListener("xess_update", onUpdate); stopWatching(); removeBadge(); stopCollection(); },
+    onDismount() { removeEventListener("xess_update", onUpdate); stopWatching(); removeBadge(); stopCollection(); stopUpdates(); },
   };
 });

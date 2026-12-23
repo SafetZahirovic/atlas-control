@@ -1,6 +1,7 @@
 import { ToggleField, useQuickAccessVisible } from "@decky/ui";
 import { addEventListener, callable, removeEventListener } from "@decky/api";
 import { useEffect, useState } from "react";
+import { problem } from "./log";
 
 type Result = { ok: boolean; error: string | null };
 /** A collection we made, and the games we put in it. There can be one for every Steam account on the device. */
@@ -93,7 +94,7 @@ async function update() {
 }
 
 export function watchCollection() {
-  const report = (e: unknown) => console.error("Atlas Control: XeSS collection", e);
+  const report = (e: unknown) => problem("XeSS collection", e);
   const refresh = () => { next(async () => { await fetchList(); await update(); }).catch(report); };
   refresh();
   const changed = addEventListener("xess_games", refresh);
