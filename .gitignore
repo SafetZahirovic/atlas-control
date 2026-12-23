@@ -1,8 +1,23 @@
+# Installed and built files. GitHub builds the plugin itself for every release
 node_modules/
+dist/
 __pycache__/
+*.pyc
 *.zip
+*.tsbuildinfo
+
+# Private: keys, logs, and settings of this computer
+.env*
+*.pem
+*.key
+*.log
+.claude/
+.vscode/
+.idea/
 .DS_Store
-dist/*.map
 
 # Original screenshots show personal details; only the crops in images/features are shared
 /images/*.jpg
+
+# Logo drafts; the chosen one is images/logo.svg
+/logo/
