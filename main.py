@@ -1,0 +1,1034 @@
+"""Atlas Control: Decky backend for the Acer Predator Atlas 8 (PA08-I51).
+
+Three HID devices are used, all through hidraw:
+  1025:174B  power controller: modes, fan speeds, charge limit (feature report A0)
+  0502:F901  gamepad: joystick ring lighting, RAM only (reports 0F/10)
+  0CF2:5130  rear logo light (feature reports A1-A4)
+
+Protocols follow LibHandheld's Acer family, Copyright (c) 2026 Killer Pixel Crew, MIT licence.
+Nothing here writes the controller's permanent (ROM) profile.
+"""
+import asyncio
+import fcntl
+import json
+import os
+import re
+import select
+import struct
+import subprocess
+import time
+
+import decky
+import atlas_buttons as buttons
+import atlas_power as power
+import atlas_rumble as rumble
+from atlas_overlay import Overlay
+import atlas_system as system
+import atlas_vrr as vrr
+from atlas_keys import Keyboard
+from atlas_optiscaler import Optiscaler
+from atlas_xess import Xess
+
+REPORT_ID = 0xA0
+HID_ID = "00001025:0000174B"
+VENDOR, PRODUCT = "Acer", "Predator PA08-I51"
+# Measured by WSGM on this model: 35, 40 and 30 W. The numbers in Acer's own app are in another order.
+MODE_NUMBERS = {"balance": 0, "turbo": 1, "quiet": 2}
+FAN_CHOICES = ("auto",) + tuple(MODE_NUMBERS)
+MODES = tuple(power.MODES) + ("custom",)
+NAMES = {0: "balance", 1: "turbo", 2: "quiet", 3: "manual"}
+FANS = (4, 8)
+FOLLOW_SERVICE = "atlas-ec-follow.service"
+RECHECK_SECONDS = 10
+LIMIT_SECONDS = 1
+BUTTON_SECONDS = 3
+TRIAL_SECONDS = 15  # new buttons go back by themselves after this
+LIGHT_OFFSET, LIGHT_LENGTH, CHUNK = 586, 883, 55
+MOTOR_OFFSET, MOTOR_LENGTH = 34, 2  # strength of each motor, 0-100; 50 from the factory
+RIGHT_LEDS, LEFT_LEDS = (0, 1, 2, 3), (4, 5, 6, 7)
+EFFECTS = ("solid", "breathing", "off")
+DEFAULT_LIGHTS = {"enabled": False, "effect": "solid", "left": "#00aaff", "right": "#00aaff",
+                  "logo": "#00aaff", "brightness": 60, "logo_brightness": 60, "speed": 10}
+
+
+KINDS = {8: "input", 9: "output", 11: "feature"}
+
+
+def _ioc(direction, nr, size):
+    return (direction << 30) | (size << 16) | (ord("H") << 8) | nr
+
+
+def read_text(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def parse_reports(desc):
+    """HID report descriptor -> (usage pages, {(kind, report id): payload bytes})."""
+    pages, bits, stack = set(), {}, []
+    page = size = count = rid = i = 0
+    while i < len(desc):
+        prefix = desc[i]
+        if prefix == 0xFE:
+            i += 3 + desc[i + 1]
+            continue
+        n = (0, 1, 2, 4)[prefix & 3]
+        kind, tag = (prefix >> 2) & 3, prefix >> 4
+        data = int.from_bytes(desc[i + 1:i + 1 + n], "little")
+        i += 1 + n
+        if kind == 1:
+            if tag == 0:
+                page = data
+                pages.add(data)
+            elif tag == 7:
+                size = data
+            elif tag == 8:
+                rid = data
+            elif tag == 9:
+                count = data
+            elif tag == 10:
+                stack.append((page, size, count, rid))
+            elif tag == 11 and stack:
+                page, size, count, rid = stack.pop()
+        elif kind == 0 and tag in KINDS:
+            key = (KINDS[tag], rid)
+            bits[key] = bits.get(key, 0) + size * count
+    return pages, {k: (v + 7) // 8 for k, v in bits.items()}
+
+
+def find_hid(vendor_product, page, report, minimum):
+    """-> (device path, payload bytes of the report), or None."""
+    base = "/sys/class/hidraw"
+    for node in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+        if vendor_product not in (read_text(f"{base}/{node}/device/uevent") or "").upper():
+            continue
+        with open(f"{base}/{node}/device/report_descriptor", "rb") as f:
+            pages, reports = parse_reports(f.read())
+        if page not in pages or reports.get(report, 0) < minimum:
+            continue
+        # InputPlumber can move the nodes it manages.
+        for path in (f"/dev/{node}", f"/dev/inputplumber/sources/{node}"):
+            if os.path.exists(path):
+                return path, reports[report]
+    return None
+
+
+def rgb(value):
+    return bytes.fromhex(value[1:])
+
+
+def light_offset(section):
+    """Offset of the selected animation, or an error if the layout is not the known one."""
+    if len(section) != LIGHT_LENGTH or section[0] > 3:
+        raise RuntimeError("unknown lighting layout")
+    o = 1 + section[0] * 220
+    if not 1 <= section[o] <= 8 or section[o + 1] != 9 or section[o + 2] > 20 or section[o + 3] > 100:
+        raise RuntimeError("unknown lighting layout")
+    return o
+
+
+def edit_lighting(section, lights):
+    """Change only the effect, speed, brightness and the eight visible LEDs."""
+    o = light_offset(section)
+    out = bytearray(section)
+    breathing = lights["effect"] == "breathing"
+    out[o] = 2 if breathing else 1
+    out[o + 2] = 20 - lights["speed"]
+    out[o + 3] = 0 if lights["effect"] == "off" else lights["brightness"]
+    for leds, side in ((LEFT_LEDS, "left"), (RIGHT_LEDS, "right")):
+        for led in leds:
+            out[o + 4 + led * 3:o + 7 + led * 3] = rgb(lights[side])
+    if breathing:
+        out[o + 31:o + 55] = bytes(24)  # second keyframe: fade to black
+    return bytes(out)
+
+
+class RingLights:
+    """The gamepad's lighting section. Opened per operation, so its input queue starts empty."""
+
+    def __enter__(self):
+        found = find_hid("00000502:0000F901", 0xFFA0, ("output", 0x0F), 63)
+        if not found:
+            raise RuntimeError("controller settings not found")
+        self.fd = os.open(found[0], os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
+        return self
+
+    def __exit__(self, *_):
+        os.close(self.fd)
+
+    def _send(self, command, profile, address, count, data=b""):
+        lights = LIGHT_OFFSET <= address and address + count <= LIGHT_OFFSET + LIGHT_LENGTH and 1 <= count <= CHUNK
+        if not lights and (address, count) != (MOTOR_OFFSET, MOTOR_LENGTH):
+            raise ValueError("address outside the lighting and vibration sections")
+        packet = struct.pack(">BBBBBBHB", 0x0F, 0, 0, 0x3C, command, profile, address, count) + data
+        packet = packet.ljust(64, b"\0")
+        if os.write(self.fd, packet) != len(packet):
+            raise OSError("short write")
+
+    def _read_chunk(self, address, count):
+        self._send(0x04, 0, address, count)
+        deadline = time.monotonic() + 1
+        while (left := deadline - time.monotonic()) > 0:
+            if not select.select([self.fd], [], [], left)[0]:
+                break
+            r = os.read(self.fd, 64)
+            if (len(r) == 64 and r[0] == 0x10 and r[3:6] == b"\x3c\x05\x01"
+                    and struct.unpack_from(">H", r, 6)[0] == address and r[8] == count):
+                return r[9:9 + count]
+        raise TimeoutError("the controller did not answer")
+
+    def read(self):
+        out = b""
+        while len(out) < LIGHT_LENGTH:
+            count = min(CHUNK, LIGHT_LENGTH - len(out))
+            out += self._read_chunk(LIGHT_OFFSET + len(out), count)
+        light_offset(out)
+        return out
+
+    def write(self, new, old):
+        changed = [i for i in range(LIGHT_LENGTH) if new[i] != old[i]]
+        if not changed:
+            return
+        start, end = changed[0], changed[-1] + 1
+        for i in range(start, end, CHUNK):
+            data = new[i:min(i + CHUNK, end)]
+            self._send(0x21, 1, LIGHT_OFFSET + i, len(data), data)
+            time.sleep(0.02)
+
+    def motors(self):
+        self.read()  # fails if this firmware stores its settings in another layout
+        values = self._read_chunk(MOTOR_OFFSET, MOTOR_LENGTH)
+        if max(values) > 100:
+            raise RuntimeError("unknown vibration layout")
+        return values
+
+    def set_motors(self, percent):
+        """Lasts until the controller loses power; the stored value is left alone."""
+        wanted = bytes([percent]) * MOTOR_LENGTH
+        if self.motors() == wanted:
+            return
+        self._send(0x21, 1, MOTOR_OFFSET, MOTOR_LENGTH, wanted)
+        time.sleep(0.02)
+        if self._read_chunk(MOTOR_OFFSET, MOTOR_LENGTH) != wanted:
+            raise RuntimeError("the controller did not keep the new strength")
+
+
+def set_logo(lights):
+    found = find_hid("00000CF2:00005130", 0xFF5A, ("feature", 0xA4), 10)
+    if not found:
+        raise RuntimeError("logo light not found")
+    fd = os.open(found[0], os.O_RDWR | os.O_CLOEXEC)
+    try:
+        listing = bytearray([0xA1]) + bytearray(10)
+        fcntl.ioctl(fd, _ioc(3, 0x07, 11), listing)
+        if not 1 <= listing[1] <= 9 or 0x80 not in listing[2:2 + listing[1]]:
+            raise RuntimeError("logo light not listed")
+        mode = {"off": 1, "solid": 2, "breathing": 4}[lights["effect"]]
+        level = 0 if mode == 1 else lights["logo_brightness"]
+        packet = bytes([0xA4, 0x80, mode, level, lights["speed"] // 2, 0]) + rgb(lights["logo"]) + b"\x01\x00"
+        fcntl.ioctl(fd, _ioc(3, 0x06, 11), packet)
+    finally:
+        os.close(fd)
+
+
+class PowerController:
+    def __init__(self):
+        self.fd = None
+        self.length = 0
+
+    def close(self):
+        if self.fd is not None:
+            try:
+                os.close(self.fd)
+            except OSError:
+                pass
+            self.fd = None
+
+    def open(self):
+        if self.fd is not None:
+            return
+        found = find_hid(HID_ID, 0xFF05, ("feature", REPORT_ID), 28)
+        if found:
+            self.fd = os.open(found[0], os.O_RDWR | os.O_CLOEXEC)
+            self.length = found[1]
+            return
+        raise RuntimeError("power controller not found")
+
+    def transact(self, command, fields):
+        self.open()
+        payload = bytearray(self.length)
+        payload[0:4] = b"\x00\xA0" + struct.pack("<H", command)
+        for offset, value in fields.items():
+            payload[offset] = value
+        size = self.length + 1
+        try:
+            fcntl.ioctl(self.fd, _ioc(3, 0x06, size), bytes([REPORT_ID]) + bytes(payload))
+            time.sleep(0.02)
+            reply = bytearray([REPORT_ID]) + bytearray(self.length)
+            fcntl.ioctl(self.fd, _ioc(3, 0x07, size), reply)
+        except OSError:
+            self.close()  # e.g. re-enumerated after sleep; reopen next time
+            raise
+        reply = bytes(reply[1:])
+        if reply[0:4] != b"\x00\xE0" + struct.pack("<H", command):
+            raise RuntimeError("unexpected reply: " + reply[:8].hex(" "))
+        return reply
+
+    def mode(self):
+        return NAMES.get(self.transact(1, {4: 0x02})[4])
+
+    def set_mode(self, name):
+        self.transact(1, {4: 0x01, 5: MODE_NUMBERS[name]})
+        time.sleep(0.2)
+        actual = self.mode()
+        if actual != name:
+            raise RuntimeError(f"asked for {name}, but the device reports {actual}")
+
+    def fan(self, index):
+        rpm = struct.unpack_from("<H", self.transact(8, {4: 0x02, 5: index}), 7)[0]
+        return rpm if rpm <= 15000 else None
+
+
+    def charge_limit(self):
+        """Percent, with 100 meaning no limit."""
+        reply = self.transact(0x0B03, {4: 2, 5: 3})
+        if reply[5:9] == b"\xff" * 4:
+            return 100  # never set
+        if reply[4] != 0 or reply[5] != 3 or reply[6] > 1:
+            raise RuntimeError("unexpected charge reply: " + reply[:9].hex(" "))
+        return reply[7] if reply[6] else 100
+
+    def set_charge_limit(self, percent):
+        if not 60 <= percent <= 100:
+            raise ValueError("charge limit must be 60-100")
+        on = percent < 100
+        self.transact(0x0B03, {4: 1, 5: 3, 6: int(on), 7: percent, 8: percent - 5 if on else 50})
+        actual = self.charge_limit()
+        if actual != percent:
+            raise RuntimeError(f"asked for {percent} %, but the device reports {actual} %")
+
+
+def cpu_temp():
+    base = "/sys/class/hwmon"
+    if not os.path.isdir(base):
+        return None
+    for node in os.listdir(base):
+        if read_text(f"{base}/{node}/name") == "coretemp":
+            value = read_text(f"{base}/{node}/temp1_input")
+            return round(int(value) / 1000) if value else None
+    return None
+
+
+def systemctl(*args):
+    # A clean environment: Decky's bundled libraries break system programs otherwise.
+    return subprocess.run(["/usr/bin/systemctl", *args], env={"PATH": "/usr/bin:/bin"},
+                          capture_output=True, text=True, timeout=15)
+
+
+class Plugin:
+    async def _main(self):
+        self.ec = PowerController()
+        self.lock = asyncio.Lock()
+        self.path = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "settings.json")
+        self.light_lock = asyncio.Lock()
+        self.xess = Xess(decky.DECKY_USER, decky.DECKY_USER_HOME, decky.DECKY_PLUGIN_SETTINGS_DIR,
+                         decky.DECKY_PLUGIN_LOG_DIR)
+        self.xess_task = None
+        self.opti = Optiscaler(decky.DECKY_USER, decky.DECKY_USER_HOME, decky.DECKY_PLUGIN_LOG_DIR)
+        self.opti_lock, self.live_lock = asyncio.Lock(), asyncio.Lock()
+        self.keyboard, self.key_lock = Keyboard(), asyncio.Lock()
+        self.button_lock, self.button_trial, self.button_error = asyncio.Lock(), None, None
+        self.takeovers = []
+        next_check = time.monotonic() + 60  # let the network come up first
+        self.original = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "original-lighting.bin")
+        self.settings = {"keep": False, "mode": None, "lights": dict(DEFAULT_LIGHTS), "strength": None, "soft": 0, "overlay": False, "vrr": False, "buttons": None,
+                         "custom": {"watts": 15, "boost": 15, "speed": "balanced"}, "fan": "auto", "boot": None, "stock": None}
+        self.meter, self.gpu = power.Meter(), power.Graphics()
+        self.rumble_pad, self.softener, self.pad_strength = None, rumble.Softener(), 50
+        self.supported = (read_text("/sys/class/dmi/id/sys_vendor") == VENDOR
+                          and read_text("/sys/class/dmi/id/product_name") == PRODUCT)
+        try:
+            with open(self.path) as f:
+                stored = json.load(f)
+            lights = self._clean_lights(stored.pop("lights", {}))
+            self.settings.update(stored, lights=lights)
+            self.settings.pop("rumble", None)  # before 0.14 this only scaled what Linux sends, which could not be felt
+            if self.settings["strength"] is not None:
+                self.settings["strength"] = min(100, max(0, int(self.settings["strength"])))
+            self.settings["custom"] = self._clean_custom(self.settings["custom"])
+            self.settings.pop("fans", None)  # one choice per mode, only in 0.13.1
+            if self.settings["fan"] not in FAN_CHOICES:
+                self.settings["fan"] = "auto"
+            if self.settings["mode"] == "balance":
+                self.settings["mode"] = "balanced"  # its name before 0.13
+            if self.settings["soft"] not in rumble.BURSTS:
+                self.settings["soft"] = 0
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+        self.button_watch = asyncio.create_task(self._watch_buttons())
+        self.limit_watch = asyncio.create_task(self._watch_limits())
+        self.vrr_lock, self.vrr_ready = asyncio.Lock(), False
+        if self.supported:
+            try:
+                self.vrr_ready = vrr.possible() and bool(await asyncio.to_thread(vrr.panel))
+                if self.vrr_ready and self.settings["vrr"] and not await asyncio.to_thread(vrr.chosen):
+                    self.settings["vrr"] = False  # undone by hand
+                    self._save()
+                if self.vrr_ready and not self.settings["vrr"]:
+                    await asyncio.to_thread(vrr.tidy)
+            except Exception as e:
+                decky.logger.warning("vrr: %s", e)
+        self.overlay = Overlay(decky.DECKY_USER, decky.DECKY_USER_HOME)
+        if self.supported and self.settings["overlay"]:
+            try:
+                await asyncio.to_thread(self.overlay.start)
+            except Exception as e:
+                decky.logger.warning("overlay: %s", e)
+        shake = 5
+        relight, asleep = 5, self._time_asleep()  # attempts left; the gamepad can appear late
+        last_error = None
+        while True:
+            try:
+                await self._enforce()
+                last_error = None
+            except Exception as e:
+                if str(e) != last_error:
+                    decky.logger.warning("could not keep mode: %s", e)
+                last_error = str(e)
+            if self._time_asleep() - asleep > 1:
+                relight, shake, asleep = 5, 5, self._time_asleep()
+            if relight and self.supported and self.settings["lights"]["enabled"]:
+                errors = await self._apply_lights()
+                relight = relight - 1 if errors else 0
+            if self.supported:
+                try:
+                    found = await asyncio.to_thread(rumble.find_pad)
+                    if found and found[1] != self.rumble_pad:  # it reconnected, for example after sleep
+                        self.rumble_pad, shake = found[1], 5
+                    if found and shake:
+                        shake -= 1
+                        await self._apply_rumble()
+                        shake = 0
+                except Exception as e:
+                    decky.logger.warning("vibration: %s", e)
+            if self.supported and time.monotonic() > next_check and self.xess_task is None:
+                next_check = time.monotonic() + 3600
+                if self.xess.status()["installed"] and self.xess.due():
+                    self._start_xess("check", quiet=True)
+            await asyncio.sleep(RECHECK_SECONDS)
+
+    @staticmethod
+    def _time_asleep():
+        return time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic()
+
+    @staticmethod
+    def _clean_lights(values):
+        # Before 0.13.3 there was one brightness for both.
+        values = {"logo_brightness": values.get("brightness", DEFAULT_LIGHTS["logo_brightness"]), **values}
+        lights = {**DEFAULT_LIGHTS, **{k: v for k, v in values.items() if k in DEFAULT_LIGHTS}}
+        lights["enabled"] = bool(lights["enabled"])
+        for key in ("brightness", "logo_brightness"):
+            lights[key] = min(100, max(0, int(lights[key])))
+        lights["speed"] = min(20, max(0, int(lights["speed"])))
+        if lights["effect"] not in EFFECTS:
+            raise ValueError("unknown effect")
+        for key in ("left", "right", "logo"):
+            if not re.fullmatch(r"#[0-9a-fA-F]{6}", lights[key]):
+                raise ValueError("bad colour")
+        return lights
+
+    def _write_rings(self, lights):
+        with RingLights() as rings:
+            before = rings.read()
+            if lights["enabled"]:
+                if not os.path.exists(self.original):
+                    os.makedirs(os.path.dirname(self.original), exist_ok=True)
+                    with open(self.original, "wb") as f:
+                        f.write(before)
+                after = edit_lighting(before, lights)
+            elif os.path.exists(self.original):
+                with open(self.original, "rb") as f:
+                    after = f.read()
+                light_offset(after)
+            else:
+                return
+            rings.write(after, before)
+            if rings.read() != after:
+                raise RuntimeError("the controller did not keep the new colours")
+
+    async def _apply_lights(self):
+        lights = dict(self.settings["lights"])
+        jobs = [("Joysticks", self._write_rings)] + ([("Logo", set_logo)] if lights["enabled"] else [])
+        errors = []
+        async with self.light_lock:
+            for name, job in jobs:
+                try:
+                    await asyncio.to_thread(job, lights)
+                except Exception as e:
+                    decky.logger.error("%s lighting: %s", name, e)
+                    errors.append(f"{name}: {e}")
+        return errors
+
+    async def set_lights(self, lights):
+        if not self.supported:
+            return {"ok": False, "error": "not supported"}
+        try:
+            self.settings["lights"] = self._clean_lights(lights)
+        except (ValueError, TypeError) as e:
+            return {"ok": False, "error": str(e)}
+        self._save()
+        errors = await self._apply_lights()
+        return {"ok": not errors, "error": "; ".join(errors) or None}
+
+    async def _apply_rumble(self):
+        strength, soft = self.settings["strength"], self.settings["soft"]
+        # Linux passes everything on at full strength, or nothing at all; the controller does the rest.
+        await asyncio.to_thread(self.softener.set, 0 if strength == 0 else 100, soft)
+
+        def job():
+            with RingLights() as pad:
+                if strength:
+                    pad.set_motors(strength)
+                return max(pad.motors())
+
+        async with self.light_lock:  # the same connection as the lights
+            self.pad_strength = await asyncio.to_thread(job)
+
+    async def set_rumble(self, percent, soft):
+        percent, soft = int(percent), int(soft)
+        if not self.supported or not 0 <= percent <= 100 or soft not in rumble.BURSTS:
+            return {"ok": False, "error": "not supported"}
+        self.settings["strength"], self.settings["soft"] = percent, soft
+        self._save()
+        try:
+            await self._apply_rumble()
+        except Exception as e:
+            decky.logger.error("vibration: %s", e)
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "error": None}
+
+    async def _watch_buttons(self):
+        """Bazzite's overlay (OpenGamepadUI) loads its own buttons when it starts and whenever a game opens or closes."""
+        path, full = None, 0
+        while True:
+            if self.supported and self.settings["buttons"] and not self.button_trial:
+                try:
+                    path = path or await asyncio.to_thread(buttons.device)
+                    same = await asyncio.to_thread(buttons.loaded_name, path) == buttons.NAME
+                except Exception:
+                    path, same = None, False  # InputPlumber restarted
+                if not same or time.monotonic() > full:
+                    await self._keep_buttons()
+                    full = time.monotonic() + 30
+            await asyncio.sleep(BUTTON_SECONDS)
+
+    async def _keep_buttons(self):
+        """Put the chosen buttons back when something else replaced them."""
+        async with self.button_lock:
+            if self.button_trial or not self.settings["buttons"]:
+                return
+            try:
+                name, loaded = await asyncio.to_thread(buttons.read)
+                if name == buttons.NAME and loaded == self.settings["buttons"]:
+                    await asyncio.to_thread(buttons.resume, loaded)
+                elif re.search("mouse", name, re.I):
+                    pass  # mouse mode, chosen by the user; the buttons come back when it ends
+                else:
+                    now = time.monotonic()
+                    self.takeovers = [t for t in self.takeovers if now - t < 60]
+                    if len(self.takeovers) >= 6:
+                        raise RuntimeError(f'another program keeps changing the buttons ("{name}")')
+                    self.takeovers.append(now)
+                    if name not in ("Default", buttons.NAME) and await asyncio.to_thread(buttons.old_service):
+                        await asyncio.to_thread(systemctl, "disable", "--now", buttons.OLD_SERVICE)
+                    await asyncio.to_thread(buttons.apply, self.settings["buttons"])
+                    decky.logger.info('buttons restored (was "%s")', name)
+                self.button_error = None
+            except Exception as e:
+                if str(e) != self.button_error:
+                    decky.logger.warning("buttons: %s", e)
+                self.button_error = str(e)
+
+    async def get_buttons(self):
+        trial = self.button_trial
+        result = {"map": {}, "left": None, "error": self.button_error}
+        if not self.supported:
+            return {**result, "error": "not supported"}
+        if trial:
+            return {**result, "map": trial["map"], "left": max(0, round(trial["until"] - time.monotonic()))}
+        if self.settings["buttons"] is not None:
+            return {**result, "map": self.settings["buttons"]}
+        try:
+            result["map"] = (await asyncio.to_thread(buttons.read))[1]
+        except Exception as e:
+            result["error"] = str(e)
+        return result
+
+    async def try_buttons(self, mapping):
+        """Use new buttons, and go back by itself unless keep_buttons follows: a mistake could make the menu unusable."""
+        if not self.supported:
+            return {"ok": False, "error": "not supported"}
+        async with self.button_lock:
+            trial = self.button_trial
+            fresh = trial is None
+            try:
+                mapping = buttons.clean(mapping)
+                if fresh:
+                    trial = {"before": await asyncio.to_thread(buttons.snapshot), "old": await asyncio.to_thread(buttons.old_service)}
+                    if trial["old"]:
+                        await asyncio.to_thread(systemctl, "stop", buttons.OLD_SERVICE)
+                self.button_trial = trial
+                await asyncio.to_thread(buttons.apply, mapping)
+            except Exception as e:
+                decky.logger.error("buttons: %s", e)
+                if trial:
+                    await self._undo_buttons()
+                return {"ok": False, "error": str(e)}
+            if not fresh:
+                trial["task"].cancel()
+            trial.update(map=mapping, until=time.monotonic() + TRIAL_SECONDS, task=asyncio.create_task(self._button_timer()))
+        return {"ok": True, "error": None}
+
+    async def _button_timer(self):
+        await asyncio.sleep(TRIAL_SECONDS)
+        async with self.button_lock:
+            await self._undo_buttons()
+
+    async def _undo_buttons(self):
+        trial, self.button_trial = self.button_trial, None
+        if not trial:
+            return
+        if trial.get("task") and trial["task"] is not asyncio.current_task():
+            trial["task"].cancel()
+        try:
+            await asyncio.to_thread(buttons.load, trial["before"])
+        except Exception as e:
+            decky.logger.error("buttons: could not go back: %s", e)
+            self.button_error = str(e)
+        if trial["old"]:
+            await asyncio.to_thread(systemctl, "start", buttons.OLD_SERVICE)
+
+    async def finish_buttons(self, keep):
+        async with self.button_lock:
+            trial = self.button_trial
+            if not trial:
+                return {"ok": False, "error": "The buttons already went back to how they were"}
+            if not keep:
+                await self._undo_buttons()
+                return {"ok": True, "error": None}
+            trial["task"].cancel()
+            self.button_trial = None
+            self.settings["buttons"], self.button_error = trial["map"], None
+            self._save()
+            if trial["old"]:  # from now on the plugin does this
+                try:
+                    await asyncio.to_thread(systemctl, "disable", buttons.OLD_SERVICE)
+                except Exception as e:
+                    decky.logger.warning("could not turn off the old button script: %s", e)
+        return {"ok": True, "error": None}
+
+    async def test_rumble(self, real):
+        if not self.supported:
+            return {"ok": False, "error": "not supported"}
+        try:
+            await asyncio.wait_for(asyncio.to_thread(rumble.play, bool(real)), 40)
+        except Exception as e:
+            decky.logger.error("vibration test (real=%s): %r", real, e)
+            return {"ok": False, "error": str(e) or type(e).__name__}
+        return {"ok": True, "error": None}
+
+    async def set_charge(self, percent):
+        if not self.supported:
+            return {"ok": False, "error": "not supported"}
+        async with self.lock:
+            try:
+                await asyncio.to_thread(self.ec.set_charge_limit, int(percent))
+            except Exception as e:
+                decky.logger.error("charge limit: %s", e)
+                return {"ok": False, "error": str(e)}
+        return {"ok": True, "error": None}
+
+    def _start_xess(self, action, quiet=False):
+        self.xess.step = "Starting"
+
+        async def job():
+            try:
+                await asyncio.to_thread(self.xess.run, action)
+                if self.xess.error:
+                    decky.logger.error("xess %s: %s", action, self.xess.error)
+                    if quiet:
+                        self.xess.error = None  # a failed background check is not worth showing
+                status = self.xess.status()
+                if quiet and status["update"] and self.xess.state["announced"] != status["latest"]:
+                    self.xess.state["announced"] = status["latest"]
+                    self.xess.save()
+                    await decky.emit("xess_update", status["latest"])
+            finally:
+                self.xess_task = None
+
+        self.xess_task = asyncio.create_task(job())
+
+    async def get_xess(self):
+        return await asyncio.to_thread(self.xess.status) if self.supported else None
+
+    async def xess_action(self, action):
+        if not self.supported or action not in ("check", "install", "uninstall"):
+            return False
+        if self.xess_task is not None:
+            return False
+        self._start_xess(action)
+        return True
+
+    async def _opti(self, function, *args):
+        """Looking things up never waits for, or blocks, an installation."""
+        if not self.supported:
+            return {"ok": False, "error": "not supported", "result": None}
+        try:
+            return {"ok": True, "error": None, "result": await asyncio.to_thread(function, *args)}
+        except Exception as e:
+            decky.logger.error("optiscaler: %s", e)
+            return {"ok": False, "error": str(e), "result": None}
+
+    async def _opti_change(self, function, *args):
+        """Only one change to a game at a time."""
+        # Saving settings takes a moment and can wait or be waited for; an install can not.
+        saving = args[:1] in (("save",), ("switch",))
+        if self.opti_lock.locked() and not saving and self.opti.step != "Saving":
+            return {"ok": False, "error": f"Please wait, still busy: {self.opti.step}", "result": None}
+        async with self.opti_lock:
+            self.opti.step = "Saving" if saving else "Starting"
+            try:
+                return await self._opti(function, *args)
+            finally:
+                self.opti.step = None
+
+    async def opti_games(self):
+        return await self._opti(self.opti.tool, "games")
+
+    async def opti_inspect(self, appid):
+        return await self._opti(self.opti.tool, "inspect", int(appid))
+
+    async def opti_install(self, appid, folder, dll, upscaler):
+        return await self._opti_change(self.opti.install, appid, folder, dll, upscaler)
+
+    async def opti_remove(self, appid):
+        return await self._opti_change(self.opti.tool, "remove", int(appid))
+
+    async def opti_settings(self, appid):
+        return await self._opti(self.opti.tool, "settings", int(appid))
+
+    async def opti_save(self, appid, sharpness, ratio, fps, fg, fg_source, hud, spoof):
+        return await self._opti_change(self.opti.tool, "save", int(appid), sharpness, ratio, bool(fps), int(fg),
+                                       fg_source, bool(hud), bool(spoof))
+
+    async def opti_live(self, appid, changes):
+        """The settings of the running game; changes (may be empty) are applied right away."""
+        async with self.live_lock:
+            return await self._opti(self.opti.live, int(appid), changes)
+
+    async def opti_switch(self, appid, upscaler, running):
+        async with self.live_lock:
+            return await self._opti_change(self.opti.tool, "switch", int(appid), upscaler, bool(running))
+
+    async def press_key(self, virtual_key):
+        async with self.key_lock:
+            return await self._opti(self.keyboard.press, int(virtual_key))
+
+    async def opti_step(self):
+        return None if self.opti.step == "Saving" else self.opti.step  # the panel reloads after a step
+
+    async def _uninstall(self):
+        try:
+            await asyncio.to_thread(self._unlimit)
+        except Exception as e:
+            decky.logger.warning("power limit: %s", e)
+        try:
+            await asyncio.to_thread(self.overlay.remove)
+            if self.settings["vrr"]:
+                await asyncio.to_thread(vrr.turn_off)
+        except Exception as e:
+            decky.logger.warning("overlay or vrr: %s", e)
+        if self.supported and self.settings["buttons"]:
+            await asyncio.to_thread(buttons.apply, {})
+
+    async def _unload(self):
+        self.button_watch.cancel()
+        self.limit_watch.cancel()
+        await asyncio.to_thread(self.overlay.stop)
+        async with self.button_lock:
+            await self._undo_buttons()
+            if self.supported and self.settings["buttons"]:
+                try:
+                    await asyncio.to_thread(buttons.pause, self.settings["buttons"])
+                except Exception as e:
+                    decky.logger.warning("buttons: %s", e)
+        self.keyboard.close()
+        await asyncio.to_thread(self.softener.close)
+        self.opti.stop()
+        self.xess.stop()
+        self.ec.close()
+
+    def _wanted(self):
+        """The mode in use: chosen since the last start, or kept over it."""
+        mode = self.settings["mode"]
+        if self.supported and mode in MODES and (self.settings["keep"] or self.settings["boot"] == self._boot()):
+            return mode
+        return None
+
+    async def _enforce(self):
+        """Put the chosen mode back if a restart, sleep or another program reset it."""
+        async with self.lock:
+            if mode := self._wanted():
+                await asyncio.to_thread(self._use, mode)
+
+    async def _watch_limits(self):
+        """The firmware writes its own power limits a moment after a mode, charger or fan change."""
+        while True:
+            await asyncio.sleep(LIMIT_SECONDS)
+            async with self.lock:
+                try:
+                    if mode := self._wanted():
+                        await asyncio.to_thread(self._set_limits, mode)
+                except Exception:
+                    pass  # _enforce reports it
+
+    @staticmethod
+    def _boot():
+        return read_text("/proc/sys/kernel/random/boot_id")
+
+    @staticmethod
+    def _clean_custom(custom):
+        watts, speed = int(custom["watts"]), custom.get("speed", "balanced")
+        boost = int(custom.get("boost", watts))
+        if (speed not in power.SPEEDS or not power.LOWEST <= watts <= power.HIGHEST
+                or not watts <= boost <= power.HIGHEST_BOOST):
+            raise ValueError("custom setting out of range")
+        return {"watts": watts, "boost": boost, "speed": speed}
+
+    def _plan(self, mode):
+        """-> (P1, P2, fans, processor speed)"""
+        fans = power.fans(mode, self.settings["fan"])
+        if mode == "custom":
+            c = self.settings["custom"]
+            return c["watts"], c["boost"], fans, c["speed"]
+        battery, charger, speed = power.MODES[mode]
+        watts = charger if power.charging() else battery
+        return watts, watts, fans, speed
+
+    def _set_limits(self, mode):
+        wanted = tuple(w * 1000000 for w in self._plan(mode)[:2])
+        if not power.same(power.limits(), wanted):
+            power.set_limits(*wanted)
+
+    def _use(self, mode):
+        _, _, fans, speed = self._plan(mode)
+        stock = self.settings["stock"]
+        if not stock or stock["boot"] != self._boot():
+            # The firmware sets its own limits again at every start; this is what an uninstall goes back to.
+            self.settings["stock"] = {"boot": self._boot(), "limits": list(power.limits())}
+            self._save()
+        power.set_speed(speed)
+        if self.ec.mode() != fans:
+            self.ec.set_mode(fans)
+        self._set_limits(mode)  # last, because the steps before can change them
+
+    def _unlimit(self):
+        stock = self.settings["stock"]
+        if stock and stock["boot"] == self._boot():
+            power.set_limits(*stock["limits"])
+            self.settings["stock"] = None
+
+    def _save(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        with open(self.path + ".tmp", "w") as f:
+            json.dump(self.settings, f)
+        os.replace(self.path + ".tmp", self.path)
+
+    def _read(self):
+        state = {"mode": None, "fans": [None, None], "error": None, "charge": None}
+        try:
+            state["mode"] = self.ec.mode()
+        except Exception as e:
+            state["error"] = str(e)
+            return state
+        for i, index in enumerate(FANS):
+            try:
+                state["fans"][i] = self.ec.fan(index)
+            except Exception:
+                pass
+        try:
+            state["charge"] = self.ec.charge_limit()
+        except Exception:
+            pass  # older firmware: the slider stays hidden
+        return state
+
+    async def get_state(self):
+        if not self.supported:
+            return {"supported": False}
+        async with self.lock:
+            state = await asyncio.to_thread(self._read)
+        try:
+            limit, boost = (round(v / 1e6) for v in power.limits())
+        except (RuntimeError, TypeError, ValueError, OSError):
+            limit = boost = None
+        state["mode"] = None if state["error"] else self._wanted()
+        follow = await asyncio.to_thread(systemctl, "is-active", FOLLOW_SERVICE)
+        state.update(supported=True, temp=cpu_temp(), keep=self.settings["keep"],
+                     lights=self.settings["lights"], rumble=self.pad_strength if self.settings["strength"] is None else self.settings["strength"], soft=self.settings["soft"], overlay=self.settings["overlay"], vrr=await asyncio.to_thread(self._vrr),
+                     limit=limit, boost=boost, charging=power.charging(), watts=await asyncio.to_thread(self.meter.watts), gpu=await asyncio.to_thread(self.gpu.read), custom=self.settings["custom"], fan=self.settings["fan"],
+                     steam_tdp=await asyncio.to_thread(power.steam_tdp),
+                     follow=follow.stdout.strip() == "active")
+        return state
+
+    async def set_mode(self, mode):
+        if not self.supported or mode not in MODES:
+            return {"ok": False, "error": "not supported"}
+        async with self.lock:
+            try:
+                await asyncio.to_thread(self._use, mode)
+            except Exception as e:
+                decky.logger.error("set_mode %s: %s", mode, e)
+                return {"ok": False, "error": str(e)}
+            self.settings["mode"], self.settings["boot"] = mode, self._boot()
+            self._save()
+        return {"ok": True, "error": None}
+
+    async def set_vrr(self, on):
+        if not self.supported or self.vrr_lock.locked():
+            return {"ok": False, "error": "already working on it" if self.supported else "not supported"}
+        async with self.vrr_lock:
+            try:
+                await asyncio.to_thread(vrr.turn_on if on else vrr.turn_off)
+            except Exception as e:
+                decky.logger.error("vrr: %s", e)
+                if on:  # nothing half done
+                    try:
+                        await asyncio.to_thread(vrr.turn_off)
+                    except Exception as e2:
+                        decky.logger.error("vrr: %s", e2)
+                return {"ok": False, "error": str(e)}
+            self.settings["vrr"] = bool(on)
+            self._save()
+        return {"ok": True, "error": None}
+
+    def _vrr(self):
+        if not self.vrr_ready:
+            return None
+        now = vrr.current()
+        return {"on": self.settings["vrr"], "running": vrr.running(), "low": now and now[0], "high": now and now[1],
+                "busy": self.vrr_lock.locked()}
+
+    async def set_overlay(self, on):
+        if not self.supported:
+            return {"ok": False, "error": "not supported"}
+        async with self.lock:
+            try:
+                note = await asyncio.to_thread(self.overlay.start if on else self.overlay.remove)
+            except Exception as e:
+                decky.logger.error("overlay: %s", e)
+                return {"ok": False, "error": str(e)}
+            self.settings["overlay"] = bool(on)
+            self._save()
+        return {"ok": True, "error": None, "note": note}
+
+    def _check(self):
+        """Try to read every part once. Nothing is changed."""
+        def rings():
+            with RingLights() as pad:
+                pad.read()
+
+        def fans():
+            speeds = [self.ec.fan(i) for i in FANS]
+            system.need(None not in speeds, "no speed reported")
+            return " and ".join(f"{s} RPM" for s in speeds)
+
+        def limits():
+            return " / ".join(f"{round(v / 1e6)} W" for v in system.need(power.limits(), "no power limit found"))
+
+        def motors():
+            with RingLights() as pad:
+                return " and ".join(f"{v} %" for v in pad.motors())
+
+        def logo():
+            system.need(find_hid("00000CF2:00005130", 0xFF5A, ("feature", 0xA4), 10), "logo light not found")
+
+        def screen():
+            system.need(vrr.possible(), "only on Bazzite for now")
+            system.need(vrr.panel(), "not the screen it was tested on")
+            return "%d-%d Hz now" % (vrr.current() or (0, 0))
+
+        def overlay():
+            system.need(system.has("mangoapp"), "no MangoHud overlay (mangoapp)")
+            system.need(self.overlay.meters(), "power meters not found")
+
+        jobs = (("Power modes", self.ec.mode), ("Fan speeds", fans), ("Power limit", limits), ("Charge limit", lambda: f"{self.ec.charge_limit()} %"),
+                ("Joystick lights", rings), ("Logo light", logo), ("Vibration strength", motors),
+                ("Vibration device", lambda: system.need(rumble.find_pad(), "gamepad not found") and None),
+                ("Button remapping", lambda: buttons.device() and None), ("Watts in the overlay", overlay), ("VRR from 28 Hz", screen),
+                ("OptiScaler download", lambda: system.need(any(system.has(p) for p in ("7z", "7zz", "7za", "bsdtar")), "no 7z program") and None),
+                ("XeSS XMX installer", lambda: system.need(system.has("runuser") and system.has("curl"), "runuser or curl missing") and None))
+        return [dict(zip(("name", "ok", "note"), (title, *system.attempt(job)))) for title, job in jobs]
+
+    async def check_system(self):
+        """-> what works here, and a report in the user's home folder"""
+        if not self.supported:
+            return {"system": system.name()[1], "checks": [], "file": None}
+        async with self.lock, self.light_lock:
+            checks = await asyncio.to_thread(self._check)
+        text = await asyncio.to_thread(system.report, getattr(decky, "DECKY_PLUGIN_VERSION", "?"), checks)
+        file = os.path.join(decky.DECKY_PLUGIN_LOG_DIR, "system-check.txt")
+        try:
+            os.makedirs(os.path.dirname(file), exist_ok=True)
+            with open(file, "w") as f:
+                f.write(text)
+        except OSError:
+            file = None
+        return {"system": system.name()[1], "checks": checks, "file": file}
+
+    async def set_keep(self, keep):
+        async with self.lock:
+            self.settings["keep"] = bool(keep)
+            self._save()
+
+    async def set_custom(self, watts, boost, speed):
+        try:
+            custom = self._clean_custom({"watts": watts, "boost": boost, "speed": speed})
+        except (ValueError, TypeError) as e:
+            return {"ok": False, "error": str(e)}
+        async with self.lock:
+            self.settings["custom"] = custom
+            self._save()
+        return await self.set_mode("custom")
+
+    async def set_fans(self, fans):
+        """One choice for all modes, or "auto"."""
+        if not self.supported or fans not in FAN_CHOICES:
+            return {"ok": False, "error": "not supported"}
+        async with self.lock:
+            self.settings["fan"] = fans
+            self._save()
+            try:
+                if mode := self._wanted():
+                    await asyncio.to_thread(self._use, mode)
+            except Exception as e:
+                decky.logger.error("set_fans %s: %s", fans, e)
+                return {"ok": False, "error": str(e)}
+        return {"ok": True, "error": None}
+
+    async def remove_steam_tdp(self):
+        """Take out the earlier setup for Steam's own TDP slider."""
+        if not self.supported:
+            return {"ok": False, "error": "not supported"}
+        try:
+            await asyncio.to_thread(power.remove_steam_tdp, os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "steam-tdp-backup"), FOLLOW_SERVICE)
+        except Exception as e:
+            decky.logger.error("steam tdp: %s", e)
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "error": None}
+
+    async def stop_follow(self):
+        r = await asyncio.to_thread(systemctl, "disable", "--now", FOLLOW_SERVICE)
+        return r.returncode == 0

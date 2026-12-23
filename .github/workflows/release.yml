@@ -1,0 +1,63 @@
+# Publishes a release when a version tag is pushed, for example v0.18.0.
+# Every 0.x version is marked as a pre-release (beta). From 1.0.0 on they are normal releases.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write # to create the release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      - name: Check that the tag matches the version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          if ! [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not look like v0.18.0"
+            exit 1
+          fi
+          package=$(node -p 'require("./package.json").version')
+          lock=$(node -p 'require("./package-lock.json").version')
+          if [[ "$package" != "$tag" || "$lock" != "$tag" ]]; then
+            echo "::error::Tag is $tag, package.json says $package and package-lock.json says $lock"
+            exit 1
+          fi
+
+      - name: Install build tools
+        run: npm ci --ignore-scripts
+
+      - name: Check the code
+        run: |
+          npx tsc --noEmit
+          pipx run pyflakes==4.1.0 main.py py_modules/*.py
+
+      - name: Build the zip
+        run: ./package.sh
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          options=()
+          notes="Install instructions are in the README."
+          if [[ "$version" == 0.* ]]; then
+            options+=(--prerelease)
+            notes="**This is a beta.** Things can still change or break. $notes"
+          fi
+          gh release create "$GITHUB_REF_NAME" "atlas-control-$version.zip" \
+            --verify-tag --title "Atlas Control $version" --notes "$notes" --generate-notes "${options[@]}"

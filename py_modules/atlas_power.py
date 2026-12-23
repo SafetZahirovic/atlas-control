@@ -1,0 +1,205 @@
+"""Power limit of the processor, current power use, and removal of the earlier TDP setup for Steam's own slider."""
+import glob
+import os
+import shutil
+import subprocess
+import time
+
+ZONE = "/sys/class/powercap/intel-rapl-mmio:0"
+METERS = ("/sys/class/powercap/intel-rapl:0", ZONE)
+LOWEST, HIGHEST, HIGHEST_BOOST = 8, 40, 65  # what Acer's firmware offers; 8 W was tested by WSGM
+# mode -> (watts, watts while charging, processor speed)
+MODES = {"ultra": (12, 12, "balanced"), "quiet": (15, 15, "balanced"), "balanced": (20, 20, "balanced"),
+         "performance": (25, 25, "balanced"), "turbo": (30, 40, "high")}
+
+
+def fans(mode, override):
+    """The firmware mode whose fans to use: quiet everywhere but in Turbo, unless the user chose one for all modes."""
+    return override if override != "auto" else "turbo" if mode == "turbo" else "quiet"
+
+
+def charging():
+    """Is a charger connected?"""
+    return any(read(f"{s}/type") in ("Mains", "USB") and read(f"{s}/online") == "1" for s in glob.glob("/sys/class/power_supply/*"))
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def _files():
+    """-> (long term, short term) limit files"""
+    found = {read(name): name.replace("_name", "_power_limit_uw") for name in glob.glob(f"{ZONE}/constraint_*_name")}
+    if "long_term" not in found or "short_term" not in found:
+        raise RuntimeError("the processor's power limit is not available")
+    return found["long_term"], found["short_term"]
+
+
+def limits():
+    """-> (long term, short term) in microwatts"""
+    return tuple(int(read(path)) for path in _files())
+
+
+def set_limits(long_term, short_term):
+    wanted, files = (long_term, short_term), _files()
+    # Never let the short limit be below the long one on the way.
+    order = (1, 0) if short_term >= limits()[1] else (0, 1)
+    for i in order:
+        with open(files[i], "w") as f:
+            f.write(str(wanted[i]))
+    if not same(limits(), wanted):
+        raise RuntimeError(f"the processor kept {limits()[0] / 1e6:.0f} W")
+
+
+def same(a, b):
+    return all(abs(x - y) <= 500000 for x, y in zip(a, b))  # it stores steps of 1/8 W
+
+
+class Meter:
+    """Average power use since the last reading."""
+
+    def __init__(self):
+        self.last = None
+
+    def watts(self):
+        for zone in METERS:
+            energy = read(f"{zone}/energy_uj")
+            if energy:
+                break
+        else:
+            return None
+        now, energy, last = time.monotonic(), int(energy), self.last
+        if last and last[2] == zone and now - last[0] < 0.8:
+            return last[3]
+        value = None
+        if last and last[2] == zone and now - last[0] < 30:
+            used = energy - last[1]
+            if used < 0:
+                used += int(read(f"{zone}/max_energy_range_uj") or 0)
+            if used >= 0:
+                value = round(used / 1e6 / (now - last[0]), 1)
+        self.last = (now, energy, zone, value)
+        return value
+
+
+# ---- processor speed ------------------------------------------------------
+CPU = "/sys/devices/system/cpu"
+PLATFORM = "/sys/firmware/acpi/platform_profile"
+# level -> (system power profile, processor preference)
+SPEEDS = {"low": ("power-saver", "power"), "balanced": ("balanced", "balance_performance"), "high": ("performance", "performance")}
+SERVICES = ("org.freedesktop.UPower.PowerProfiles", "net.hadess.PowerProfiles")  # new and old name
+
+
+def _write(path, value):
+    try:
+        with open(path, "w") as f:
+            f.write(value)
+    except OSError:
+        pass  # speed_ok decides whether it worked
+
+
+def speed_ok(level):
+    """The low-power profile turns turbo off, which holds the processor at 1.5-1.9 GHz and games with it."""
+    preferences = {read(p) for p in glob.glob(f"{CPU}/cpu[0-9]*/cpufreq/energy_performance_preference")} - {None}
+    turbo_off = read(f"{CPU}/intel_pstate/no_turbo") == "1"
+    if level == "low":
+        return preferences <= {"power"}
+    if turbo_off or "power" in preferences or read(PLATFORM) == "low-power":
+        return False
+    return level != "high" or preferences <= {"performance"}
+
+
+def set_speed(level):
+    if speed_ok(level):
+        return
+    profile, preference = SPEEDS[level]
+    for service in SERVICES:  # ask the system's own power service first, so it agrees
+        done = subprocess.run(["busctl", "--system", "set-property", service, "/" + service.replace(".", "/"), service,
+                               "ActiveProfile", "s", profile], env={"PATH": "/usr/bin:/bin"}, capture_output=True, text=True, timeout=30)
+        if done.returncode == 0:
+            break
+    for _ in range(10):
+        if speed_ok(level):
+            return
+        time.sleep(0.2)
+    if level != "low":
+        _write(f"{CPU}/intel_pstate/no_turbo", "0")
+    platform = {"low": "low-power", "balanced": "balanced", "high": "performance"}[level]
+    if platform in (read(PLATFORM + "_choices") or "").split() and read(PLATFORM) != platform:
+        _write(PLATFORM, platform)
+    for path in glob.glob(f"{CPU}/cpu[0-9]*/cpufreq/energy_performance_preference"):
+        _write(path, preference)
+    if not speed_ok(level):
+        raise RuntimeError("the processor speed could not be changed")
+
+
+class Graphics:
+    """Clock, load and what holds the graphics back, from Intel's xe driver."""
+
+    def __init__(self):
+        self.last = None
+
+    def read(self):
+        # The first graphics part (gt0) draws; gt1 is for video.
+        found = sorted(glob.glob("/sys/class/drm/card*/device/tile0/gt0"))
+        if not found:
+            return None
+        gt, now = found[0], time.monotonic()
+        number = lambda name: int(value) if (value := read(f"{gt}/{name}") or "").isdigit() else None
+        idle, busy = number("gtidle/idle_residency_ms"), None
+        if idle is not None:
+            if self.last and 0.5 < now - self.last[0] < 30:
+                busy = min(100, max(0, round(100 - (idle - self.last[1]) / (now - self.last[0]) / 10)))
+            elif self.last and now - self.last[0] <= 0.5:
+                busy, idle, now = self.last[2], self.last[1], self.last[0]
+            self.last = (now, idle, busy)
+        reasons = read(f"{gt}/freq0/throttle/reasons")
+        if reasons is None:  # older kernels only have one file per reason
+            files = glob.glob(f"{gt}/freq0/throttle/reason_*")
+            reasons = " ".join(f.rsplit("reason_", 1)[1] for f in sorted(files) if read(f) == "1") if files else None
+        return {"clock": number("freq0/act_freq"), "top": number("freq0/max_freq"), "busy": busy, "held": reasons or ("none" if reasons is not None else None)}
+
+
+# ---- the earlier setup (atlas-tdp.sh) ------------------------------------
+ETC = "/etc"
+POWERSTATION_COPY = "/usr/local/share/powerstation"
+SERVICE = "powerstation.service"
+MARK = "atlas"
+
+
+def _systemctl(*args):
+    return subprocess.run(["systemctl", *args], env={"PATH": "/usr/bin:/bin"}, capture_output=True, text=True, timeout=30)
+
+
+def leftovers():
+    """Files of the earlier setup. Only ones that mention the Atlas, so nothing of Bazzite's own is touched."""
+    found = [path for path in glob.glob(f"{ETC}/steamos-manager/devices/*.toml") if "Predator PA08-I51" in (read(path) or "")]
+    for scope in ("system", "user"):
+        found += [path for path in glob.glob(f"{ETC}/systemd/{scope}/steamos-manager.service.d/*.conf") if MARK in (read(path) or "").lower()]
+    if "Predator PA08-I51" in (read(f"{POWERSTATION_COPY}/platform/dmi_overrides_apu_database.toml") or ""):
+        found.append(POWERSTATION_COPY)
+    return found
+
+
+def steam_tdp():
+    """Is the earlier setup still there?"""
+    return bool(leftovers()) or _systemctl("is-active", SERVICE).stdout.strip() == "active"
+
+
+def remove_steam_tdp(backup, follow_service):
+    """Move the files to a backup folder and stop PowerStation, which set the limit for Steam."""
+    folder = f"{backup}/{time.strftime('%Y%m%d-%H%M%S')}"
+    for path in leftovers():
+        target = folder + path
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.move(path, target)
+    _systemctl("disable", "--now", follow_service)
+    _systemctl("disable", "--now", SERVICE)
+    _systemctl("mask", SERVICE)
+    _systemctl("daemon-reload")
+    if steam_tdp():
+        raise RuntimeError("PowerStation is still running")

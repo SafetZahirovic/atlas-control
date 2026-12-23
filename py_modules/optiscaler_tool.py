@@ -1,0 +1,506 @@
+"""Put OptiScaler into one Steam game's folder and take it out again.
+
+Runs as the desktop user (never root), started by atlas_optiscaler.py. Prints JSON.
+"""
+import base64
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import time
+import zlib
+
+MANIFEST = "atlas-optiscaler.json"
+DLLS = ("dxgi", "winmm", "version", "dbghelp", "d3d12", "wininet", "winhttp")
+SKIP_EXE = re.compile(r"crash|redist|setup|unins|launcher|report|prereq|dotnet|cefprocess|subprocess|helper|benchmark_tool|directx|"
+                      r"ue4prereq|quicksfv|touchup|cleanup|activation|vcredist|dxwebsetup", re.I)
+SKIP_DIR = re.compile(r"^(_?commonredist|redist|redistributables?|directx|dotnet|support|__installer|easyanticheat|battleye|licenses?)$", re.I)
+ANTICHEAT = re.compile(r"^(easyanticheat.*|start_protected_game\.exe|battleye|beservice.*|beclient.*|"
+                       r"anticheatexpert.*|ace-.*\.sys|.*xigncode.*|gameguard|nprotect.*|vgc\.exe|equ8.*|faceit.*|ricochet.*)$", re.I)
+UPSCALERS = (("DLSS", re.compile(r"^(nvngx_dlss|sl\.dlss|sl\.interposer).*\.dll$", re.I)),
+             ("XeSS", re.compile(r"^libxess(_dx11)?\.dll$", re.I)),
+             ("FSR", re.compile(r"^(amd_fidelityfx|ffx_fsr[23]|ffx_backend).*\.dll$", re.I)))
+# Frame generation the game already has gives OptiScaler better data than its own guess from the upscaler.
+FRAMEGEN = (("dlssg", re.compile(r"^(nvngx_dlssg|sl\.dlss_g)\.dll$", re.I)),
+            ("fsrfg", re.compile(r"^(amd_fidelityfx_framegeneration.*|ffx_frameinterpolation.*|ffx_fsr3_x64.*)\.dll$", re.I)))
+FG_SOURCES = ("dlssg", "fsrfg", "upscaler")
+NOT_NEEDED = re.compile(r"(\.(bat|sh|txt|md|reg|pdf|url)$)|^licenses?(/|$)|^!", re.I)
+NOT_GAMES = re.compile(r"^(proton\b|steam linux runtime|steamworks common|steamvr)", re.I)
+
+
+# FSR 4.1.2 for Intel's XMX cores (nitec's build). ClawDeck puts these files on the machine; they are
+# only used from there, never downloaded or shipped by this plugin.
+FSR_FILES = {
+    "amd_fidelityfx_upscaler_dx12.dll": "a609f609a3ef29ddff59adfbd27dc417bf68fcd865383b2529987a7eff1081ac",
+    "fsr-original.dll": "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace",
+}
+# OptiScaler selects an FSR model by its position in a list, which differs between versions.
+FSR_INDEX = {"v0.9.5": {"fsr": "7", "fsr-lite": "10"}}
+UPSCALER_CHOICES = ("xess", "fsr", "fsr-lite")
+# The helper that changes settings in a running game (live/atlas-live.c). It only knows this version.
+LIVE_VERSION, LIVE_FOLDER, LIVE_FILE = "v0.9.5", "atlas-live", "atlas-live.asi"
+
+
+class Problem(Exception):
+    pass
+
+
+def libraries():
+    root = os.path.expanduser("~/.local/share/Steam")
+    paths = [root]
+    try:
+        with open(f"{root}/steamapps/libraryfolders.vdf", errors="replace") as f:
+            paths += re.findall(r'"path"\s+"([^"]+)"', f.read())
+    except OSError:
+        pass
+    return list(dict.fromkeys(os.path.realpath(p) for p in paths))
+
+
+def games():
+    out = {}
+    for library in libraries():
+        for manifest in glob.glob(f"{glob.escape(library)}/steamapps/appmanifest_*.acf"):
+            try:
+                with open(manifest, errors="replace") as f:
+                    values = dict(re.findall(r'"(appid|name|installdir)"\s+"([^"]*)"', f.read()))
+                folder = f"{library}/steamapps/common/{values['installdir']}"
+            except (OSError, KeyError):
+                continue
+            if os.path.isdir(folder) and values.get("name") and not NOT_GAMES.match(values["name"]):
+                out[values["appid"]] = {"appid": int(values["appid"]), "name": values["name"], "dir": os.path.realpath(folder)}
+    return sorted(out.values(), key=lambda g: g["name"].lower())
+
+
+def game(appid):
+    for item in games():
+        if item["appid"] == int(appid):
+            return item
+    raise Problem("the game is not installed")
+
+
+def has_driver():
+    return os.path.exists(os.path.expanduser("~/.config/environment.d/50-xess-xmx.conf"))
+
+
+def fsr_sources():
+    """-> {file name in the game: source path}; explains what is missing otherwise."""
+    if not has_driver():
+        raise Problem("install the XeSS XMX driver first")
+    out = {}
+    for name, expected in FSR_FILES.items():
+        path = os.path.expanduser(f"~/fsr4-xmx/{name}")
+        if not os.path.isfile(path):
+            raise Problem("the FSR 4.1.2 files are missing from ~/fsr4-xmx (ClawDeck puts them there)")
+        if sha(path) != expected:
+            raise Problem(f"{name} in ~/fsr4-xmx is a different version than the one this plugin knows")
+        out[name] = path
+    # Wine's cabinet.dll cannot unpack the FSR model; ClawDeck's can, and passes the rest on to Wine's.
+    helper = next(iter(sorted(glob.glob(os.path.expanduser("~/homebrew/plugins/*/bin/cabinet.dll")))), None)
+    if not helper:
+        raise Problem("ClawDeck's cabinet.dll was not found; is ClawDeck still installed?")
+    wine = [f for lib in libraries() for f in glob.glob(
+        f"{glob.escape(lib)}/steamapps/common/Proton*/files/lib/wine/x86_64-windows/cabinet.dll")]
+    if not wine:
+        raise Problem("no Proton version was found")
+    return {**out, "cabinet.dll": helper, "cabinet_wine.dll": sorted(wine)[-1]}
+
+
+def fsr_problem():
+    try:
+        fsr_sources()
+        return None
+    except (Problem, OSError) as e:
+        return str(e)
+
+
+def inspect(appid):
+    found = game(appid)
+    base = found["dir"]
+    folders, upscalers, protected, installed, other = {}, set(), False, None, False
+    framegen = set()
+    for path, dirs, files in os.walk(base):
+        depth = os.path.relpath(path, base).count(os.sep)
+        protected = protected or any(ANTICHEAT.match(n) for n in dirs + files)
+        other = other or ".clawdeck-optiscaler" in dirs
+        if MANIFEST in files:
+            with open(f"{path}/{MANIFEST}") as f:
+                data = json.load(f)
+            installed = {"folder": os.path.relpath(path, base), "version": data["version"], "dll": data["dll"],
+                         "upscaler": data.get("upscaler", "xess"), "live": data.get("live"), "fsr": has_fsr(data)}
+            ours = {f["path"] for f in data["files"] if not f["backup"]}
+        else:
+            ours = set()
+        for name in files:
+            if name in ours:
+                continue
+            for label, pattern in UPSCALERS:
+                if pattern.match(name):
+                    upscalers.add(label)
+            framegen.update(source for source, pattern in FRAMEGEN if pattern.match(name))
+            if name.lower().endswith(".exe") and not SKIP_EXE.search(name):
+                size = os.path.getsize(f"{path}/{name}")
+                score = size
+                if re.search(r"-(win64|wingdk)-shipping\.exe$", name, re.I):
+                    score += 10 ** 12
+                folders[os.path.relpath(path, base)] = max(score, folders.get(os.path.relpath(path, base), 0))
+        dirs[:] = [d for d in dirs if not SKIP_DIR.match(d) and depth < 7 and not os.path.islink(f"{path}/{d}")]
+    ranked = sorted(folders, key=folders.get, reverse=True)[:6]
+    free = [d for d in DLLS if ranked and not os.path.exists(f"{base}/{ranked[0]}/{d}.dll")]
+    return {**found, "folders": ranked, "upscalers": sorted(upscalers), "anticheat": protected, "installed": installed,
+            "clawdeck": other, "framegen": [f for f in FG_SOURCES if f in framegen], "driver": has_driver(), "fsr_problem": fsr_problem(),
+            "dll": installed["dll"] if installed else (free or ["dxgi"])[0], "dlls": list(DLLS)}
+
+
+def sha(path):
+    with open(path, "rb") as f:
+        digest = hashlib.sha256()
+        while block := f.read(1 << 20):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def set_ini(text, values):
+    """Set 'key=value' where the key already exists, keeping every other line and the line endings."""
+    for key, value in values.items():
+        text, count = re.subn(rf"(?mi)^({key}[ \t]*=)[^\r\n]*", lambda m, v=value: m.group(1) + v, text)
+        if not count:
+            raise Problem(f"OptiScaler.ini has no {key} setting; this version is not supported")
+    return text
+
+
+SHORTCUTS = {"menu": ("ShortcutKey", 0x2D), "framegen": ("FGShortcutKey", 0x23),
+             "fps": ("FpsShortcutKey", 0x21), "fps_style": ("FpsCycleShortcutKey", 0x22)}
+
+
+def section_span(text, section):
+    match = re.search(rf"(?mi)^\[{re.escape(section)}\][ \t]*\r?$", text)
+    if not match:
+        raise Problem(f"OptiScaler.ini has no [{section}] section")
+    following = re.search(r"(?m)^\[", text[match.end():])
+    return match.end(), match.end() + following.start() if following else len(text)
+
+
+def get_value(text, section, key):
+    start, end = section_span(text, section)
+    match = re.search(rf"(?mi)^{key}[ \t]*=[ \t]*([^\r\n;]*)", text[start:end])
+    return match.group(1).strip() if match else "auto"
+
+
+def set_value(text, section, key, value):
+    start, end = section_span(text, section)
+    return text[:start] + set_ini(text[start:end], {key: value}) + text[end:]
+
+
+def number(value, default):
+    try:
+        return float(value)
+    except ValueError:
+        return default
+
+
+def ini_path(appid):
+    info = inspect(appid)
+    if not info["installed"]:
+        raise Problem("OptiScaler was not added to this game by Atlas Control")
+    return os.path.realpath(f"{info['dir']}/{info['installed']['folder']}/OptiScaler.ini"), info
+
+
+def read_ini(path):
+    with open(path, encoding="utf-8", errors="surrogateescape", newline="") as f:
+        return f.read()
+
+
+def settings(appid):
+    path, info = ini_path(appid)
+    text = read_ini(path)
+    keys = {}
+    for name, (key, default) in SHORTCUTS.items():
+        value = get_value(text, "Menu", key)
+        try:
+            keys[name] = default if value.lower() == "auto" else int(value, 0)
+        except ValueError:
+            keys[name] = default
+    sharp = get_value(text, "Sharpness", "OverrideSharpness").lower() == "true"
+    ratio = get_value(text, "UpscaleRatio", "UpscaleRatioOverrideEnabled").lower() == "true"
+    fg_in, fg_out = (get_value(text, "FrameGen", k).lower() for k in ("FGInput", "FGOutput"))
+    on = get_value(text, "FrameGen", "Enabled").lower() == "true"
+    if fg_out == "xefg" and fg_in in FG_SOURCES and on:
+        fg = min(4, max(2, int(number(get_value(text, "XeFG", "InterpolationCount"), 1)) + 1))
+    else:
+        fg = 0 if not on and {fg_in, fg_out} <= {"auto", "nofg"} else -1  # -1: set up in OptiScaler's own menu
+    source = fg_in if fg_in in FG_SOURCES else (info["framegen"] or ["upscaler"])[0]
+    return {"spoof": pretends(text), "fg": fg, "fg_source": source, "fg_found": info["framegen"], "driver": info["driver"],
+            "hud": get_value(text, "OptiFG", "HUDFix").lower() == "true",
+            "appid": info["appid"], "name": info["name"], "upscaler": info["installed"]["upscaler"], "keys": keys,
+            "sharpness": round(number(get_value(text, "Sharpness", "Sharpness"), 0.3) * 100) if sharp else -1,
+            "ratio": number(get_value(text, "UpscaleRatio", "UpscaleRatioOverrideValue"), 1.3) if ratio else 0,
+            "fps": get_value(text, "Menu", "ShowFps").lower() == "true"}
+
+
+def pretends(ini):
+    """OptiScaler shows games an NVIDIA GPU unless told otherwise. XeSS then can not use the XMX cores."""
+    return get_value(ini, "Spoofing", "Dxgi").lower() != "false"
+
+
+def save_settings(appid, sharpness, ratio, fps, fg, fg_source, hud, spoof):
+    path, _ = ini_path(appid)
+    if not -1 <= int(sharpness) <= 100 or not (ratio == 0 or 1 <= float(ratio) <= 3):
+        raise Problem("setting out of range")
+    if fg not in (-1, 0, 2, 3, 4) or fg_source not in FG_SOURCES:
+        raise Problem("setting out of range")
+    if fg > 2 and not has_driver():
+        raise Problem("3x and 4x need the XeSS XMX driver")
+    text = read_ini(path)
+    text = set_value(text, "Sharpness", "OverrideSharpness", "true" if sharpness >= 0 else "auto")
+    text = set_value(text, "Sharpness", "Sharpness", f"{int(sharpness) / 100:.2f}" if sharpness >= 0 else "auto")
+    text = set_value(text, "UpscaleRatio", "UpscaleRatioOverrideEnabled", "true" if ratio else "auto")
+    text = set_value(text, "UpscaleRatio", "UpscaleRatioOverrideValue", f"{float(ratio):.2f}" if ratio else "auto")
+    text = set_value(text, "Menu", "ShowFps", "true" if fps else "auto")
+    if bool(spoof) != pretends(text):
+        text = set_value(text, "Spoofing", "Dxgi", "true" if spoof else "false")
+    if fg != -1:
+        text = set_value(text, "FrameGen", "Enabled", "true" if fg else "auto")
+        text = set_value(text, "FrameGen", "FGInput", fg_source if fg else "auto")
+        text = set_value(text, "FrameGen", "FGOutput", "xefg" if fg else "auto")
+        text = set_value(text, "XeFG", "InterpolationCount", str(fg - 1) if fg else "auto")
+        text = set_value(text, "OptiFG", "HUDFix", "true" if fg and hud and fg_source == "upscaler" else "auto")
+    with open(path + ".new", "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+        f.write(text)
+    os.replace(path + ".new", path)
+    return settings(appid)
+
+
+def remove_files(folder):
+    path = f"{folder}/{MANIFEST}"
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        raise Problem("OptiScaler was not installed by Atlas Control here") from None
+    for name in ("command", "command.part", "reply", "reply.part"):
+        if data.get("live") and os.path.isfile(f"{folder}/{data['live']}/{name}"):
+            os.remove(f"{folder}/{data['live']}/{name}")
+    for item in reversed(data["files"]):
+        target = os.path.join(folder, item["path"])
+        if os.path.relpath(os.path.realpath(target), folder).startswith(".."):
+            raise Problem("unexpected path in the install record")
+        backup = target + ".atlas-backup"
+        if os.path.isfile(target):
+            if item["path"] != "OptiScaler.ini" and sha(target) != item["sha256"]:
+                # A game update put its own file here: keep that one.
+                if item["backup"] and os.path.exists(backup):
+                    os.remove(backup)
+                continue
+            os.remove(target)
+        if item["backup"] and os.path.exists(backup):
+            os.rename(backup, target)
+        parent = os.path.dirname(item["path"])
+        while parent:
+            try:
+                os.rmdir(os.path.join(folder, parent))
+            except OSError:
+                break
+            parent = os.path.dirname(parent)
+    for log in ("OptiScaler.log", "fakenvapi.log"):
+        if os.path.isfile(f"{folder}/{log}"):
+            os.remove(f"{folder}/{log}")
+    os.remove(path)
+    return data
+
+
+def remove(appid):
+    info = inspect(appid)
+    if not info["installed"]:
+        raise Problem("OptiScaler is not installed in this game")
+    return {"old": loads(remove_files(os.path.realpath(f"{info['dir']}/{info['installed']['folder']}")))}
+
+
+def has_fsr(record):
+    return any(f["path"] == "cabinet.dll" for f in record["files"])
+
+
+def loads(record):
+    """The DLL names that need an override in the launch options."""
+    return [record["dll"]] + (["cabinet"] if has_fsr(record) else [])
+
+
+def upscaler_settings(ini, upscaler, version):
+    driver = has_driver()
+    if upscaler == "xess":
+        return {"Dx12Upscaler": "xess", "Dx11Upscaler": "xess" if driver else "xess_12",
+                "VulkanUpscaler": "xess" if driver else "auto", "UpscalerIndex": "auto"}
+    # The FSR 3.1/4 backend is called fsr31 or ffx, depending on the version.
+    above = re.split(r"(?mi)^Dx12Upscaler[ \t]*=", ini)[0]
+    comment = re.split(r"(?m)^\w+[ \t]*=.*$", above)[-1]
+    return {"Dx12Upscaler": "ffx" if re.search(r"\bffx\b", comment) and "fsr31" not in comment else "fsr31", "UpscalerIndex": FSR_INDEX[version][upscaler]}
+
+
+def plan_live(ini, folder):
+    """-> (folder for the helper or None, changed ini). Leaves add-ons the user set up themselves alone."""
+    path = get_value(ini, "Plugins", "Path")
+    ours = path.replace("\\", "/").rstrip("/").endswith(f"/{LIVE_FOLDER}")
+    if path.lower() != "auto" and not ours:
+        return None, ini
+    if not ours and get_value(ini, "Plugins", "LoadAsiPlugins").lower() == "true":
+        return "plugins", ini
+    # Wine shows the whole Linux file system as drive Z.
+    ini = set_value(ini, "Plugins", "Path", "Z:" + f"{folder}/{LIVE_FOLDER}".replace("/", "\\"))
+    return LIVE_FOLDER, set_value(ini, "Plugins", "LoadAsiPlugins", "true")
+
+
+def install(appid, relative, dll, package, version, upscaler, helper=None):
+    info = inspect(appid)
+    if info["anticheat"]:
+        raise Problem("this game has anti-cheat software, so OptiScaler could get you banned")
+    if info["clawdeck"]:
+        raise Problem("ClawDeck already added OptiScaler to this game; remove it there first")
+    if relative not in info["folders"] or dll not in DLLS or upscaler not in UPSCALER_CHOICES:
+        raise Problem("unknown folder or file name")
+    extra = {}
+    # FSR files stay when XeSS is chosen later, so both can be used without another installation.
+    if upscaler != "xess" or (info["installed"] and info["installed"]["fsr"] and not info["fsr_problem"] and version in FSR_INDEX):
+        if version not in FSR_INDEX:
+            raise Problem(f"FSR 4.1.2 is not known to work with OptiScaler {version}")
+        extra = fsr_sources()
+    folder = os.path.realpath(f"{info['dir']}/{relative}")
+    if os.path.commonpath([folder, info["dir"]]) != info["dir"]:
+        raise Problem("the folder is outside the game")
+    sources = {}
+    for path, _, names in os.walk(package):
+        for name in names:
+            rel = os.path.relpath(f"{path}/{name}", package)
+            if not NOT_NEEDED.search(rel) and rel != ".complete":
+                sources[f"{dll}.dll" if rel == "OptiScaler.dll" else rel] = f"{package}/{rel}"
+    if f"{dll}.dll" not in sources or "OptiScaler.ini" not in sources:
+        raise Problem("the OptiScaler package is incomplete")
+    sources.update(extra)
+
+    kept_ini, old = None, []
+    if info["installed"]:
+        before = os.path.realpath(f"{info['dir']}/{info['installed']['folder']}")
+        if os.path.isfile(f"{before}/OptiScaler.ini"):
+            with open(f"{before}/OptiScaler.ini", encoding="utf-8", errors="surrogateescape", newline="") as f:
+                kept_ini = f.read()
+        old = loads(remove_files(before))
+    if os.path.exists(f"{folder}/{dll}.dll"):
+        raise Problem(f"the game already has a {dll}.dll; choose another file name")
+
+    with open(f"{package}/OptiScaler.ini", encoding="utf-8", errors="surrogateescape", newline="") as f:
+        ini = kept_ini or f.read()
+    ini = set_ini(ini, upscaler_settings(ini, upscaler, version))
+    if has_driver() and get_value(ini, "Spoofing", "Dxgi").lower() == "auto":
+        ini = set_value(ini, "Spoofing", "Dxgi", "false")
+    record = {"version": version, "dll": dll, "upscaler": upscaler, "files": []}
+    if helper and version == LIVE_VERSION:
+        record["live"], ini = plan_live(ini, folder)
+        if record["live"]:
+            sources[f"{record['live']}/{LIVE_FILE}"] = zlib.decompress(base64.b64decode(helper))
+
+    def save():
+        with open(f"{folder}/{MANIFEST}", "w") as f:
+            json.dump(record, f, indent=1)
+
+    save()
+    try:
+        for target_rel, source in sorted(sources.items()):
+            target = f"{folder}/{target_rel}"
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            entry = {"path": target_rel, "backup": False, "sha256": ""}
+            if os.path.lexists(target):
+                if os.path.exists(target + ".atlas-backup"):
+                    raise Problem(f"an old backup of {target_rel} is in the way")
+                os.rename(target, target + ".atlas-backup")
+                entry["backup"] = True
+            entry["sha256"] = hashlib.sha256(source).hexdigest() if isinstance(source, bytes) else sha(source)
+            record["files"].append(entry)
+            save()
+            # Complete the file under another name, so a failed copy can never pass for a game update.
+            partial = f"{folder}/.atlas-partial"
+            if target_rel == "OptiScaler.ini":
+                with open(partial, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+                    f.write(ini)
+            elif isinstance(source, bytes):
+                with open(partial, "wb") as f:
+                    f.write(source)
+            else:
+                shutil.copyfile(source, partial)
+            os.replace(partial, target)
+    except BaseException:
+        if os.path.exists(f"{folder}/.atlas-partial"):
+            os.remove(f"{folder}/.atlas-partial")
+        remove_files(folder)
+        raise
+    return {"new": loads(record), "old": old}
+
+
+def tell_game(folder, words):
+    """Send words to the helper in the running game -> what it says about the current settings."""
+    with open(f"{folder}/{MANIFEST}") as f:
+        live = json.load(f).get("live")
+    if live not in (LIVE_FOLDER, "plugins"):
+        raise Problem("the live helper is not installed in this game")
+    path, number_ = f"{folder}/{live}", str(time.time_ns())
+    with open(f"{path}/command.part", "w") as f:
+        f.write(f"{number_} {words}\n")
+    os.replace(f"{path}/command.part", f"{path}/command")
+    until = time.monotonic() + 4
+    while time.monotonic() < until:
+        time.sleep(0.05)
+        try:
+            with open(f"{path}/reply") as f:
+                first, _, rest = f.read().partition("\n")
+        except OSError:
+            continue
+        found, _, result = first.partition(" ")
+        if found != number_:
+            continue
+        verdict, _, problem = result.partition(" ")
+        values = {k: float(v) if re.fullmatch(r"-?[\d.]+", v) else v for k, _, v in (w.partition("=") for w in rest.split())}
+        return {"problem": problem.strip() if verdict == "error" else None, "values": values or None}
+    try:
+        os.remove(f"{path}/command")  # must not surprise the next start
+    except OSError:
+        pass
+    raise Problem("no answer from the game")
+
+
+def switch(appid, upscaler, running):
+    """Choose another upscaler when everything it needs is already in the game."""
+    path, info = ini_path(appid)
+    now, folder = info["installed"], os.path.dirname(path)
+    if upscaler not in UPSCALER_CHOICES:
+        raise Problem("unknown upscaler")
+    if upscaler != "xess" and (not now["fsr"] or now["version"] not in FSR_INDEX):
+        raise Problem("the FSR files are not in this game yet")
+    values = None
+    if running:
+        words = "upscaler=xess" if upscaler == "xess" else f"upscaler=fsr31 index={FSR_INDEX[now['version']][upscaler]}"
+        answer = tell_game(folder, words)
+        if answer["problem"]:
+            raise Problem(answer["problem"])
+        values = answer["values"]
+    text = read_ini(path)
+    text = set_ini(text, upscaler_settings(text, upscaler, now["version"]))
+    with open(path + ".new", "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+        f.write(text)
+    os.replace(path + ".new", path)
+    with open(f"{folder}/{MANIFEST}") as f:
+        record = json.load(f)
+    record["upscaler"] = upscaler
+    with open(f"{folder}/{MANIFEST}.new", "w") as f:
+        json.dump(record, f, indent=1)
+    os.replace(f"{folder}/{MANIFEST}.new", f"{folder}/{MANIFEST}")
+    return values
+
+
+if __name__ == "__main__":
+    request = json.loads(sys.argv[1])
+    try:
+        action = {"games": games, "inspect": inspect, "install": install, "remove": remove,
+                  "settings": settings, "save": save_settings, "live": tell_game, "switch": switch}[request["action"]]
+        print(json.dumps({"ok": True, "result": action(*request["args"])}))
+    except (Problem, OSError) as e:
+        print(json.dumps({"ok": False, "error": str(e)}))

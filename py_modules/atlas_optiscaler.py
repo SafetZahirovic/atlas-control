@@ -1,0 +1,97 @@
+"""Download OptiScaler (https://github.com/optiscaler/OptiScaler) and hand it to optiscaler_tool.py."""
+import base64
+import hashlib
+import json
+import os
+import zlib
+
+from atlas_xess import Runner
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOL = os.path.join(HERE, "optiscaler_tool.py")
+HELPER = os.path.join(HERE, "atlas-live.asi")
+# One fixed version: the FSR model positions (FSR_INDEX in optiscaler_tool.py) and the helper for running
+# games (live/) only fit this one.
+RELEASE = {"tag": "v0.9.5", "sha256": "77e3ed76bed04e1fb32bacb5a72799ff172f3da22ed5231c0cf3e84fe6761662",
+           "url": "https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z"}
+UNPACKERS = (("7z", "x", "-y"), ("7zz", "x", "-y"), ("7za", "x", "-y"), ("bsdtar", "-x", "-f"))
+
+
+class Optiscaler(Runner):
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.live_folders = {}
+        self.cache = f"{self.home}/.local/share/atlas-control/optiscaler"
+
+    def tool(self, action, *args):
+        with open(TOOL) as f:
+            code = f.read()
+        out = self.as_user("python3", "-c", code, json.dumps({"action": action, "args": args}), timeout=300)
+        reply = json.loads(out)
+        if not reply["ok"]:
+            raise RuntimeError(reply["error"])
+        return reply["result"]
+
+    def package(self):
+        """-> (folder, version) of OptiScaler, downloaded once."""
+        release = RELEASE
+        folder = f"{self.cache}/{release['tag']}"
+        if os.path.exists(f"{folder}/.complete"):
+            return folder, release["tag"]
+        self.as_user("mkdir", "-p", self.cache)
+        work = self.as_user("mktemp", "-d", f"{self.cache}/new.XXXXXX").strip()
+        if not work.startswith(f"{self.cache}/new."):
+            raise RuntimeError("no temporary folder")
+        try:
+            self.step = f"Downloading OptiScaler {release['tag']} (about 55 MB)"
+            self.curl(release["url"], f"{work}/p.7z")
+            with open(f"{work}/p.7z", "rb") as f:
+                if hashlib.file_digest(f, "sha256").hexdigest() != release["sha256"]:
+                    raise RuntimeError("the download is damaged (wrong checksum)")
+            self.step = "Unpacking"
+            self.as_user("mkdir", f"{work}/x")
+            for unpacker in UNPACKERS:
+                if self.has(unpacker[0]):
+                    self.as_user(*unpacker, f"{work}/p.7z", cwd=f"{work}/x", timeout=300)
+                    break
+            else:
+                raise RuntimeError("no 7z program found. Bazzite: brew install sevenzip. CachyOS: sudo pacman -S 7zip")
+            source = next((d for d, _, files in os.walk(f"{work}/x") if "OptiScaler.dll" in files), None)
+            if not source:
+                raise RuntimeError("OptiScaler.dll is not in the package")
+            self.as_user("touch", f"{source}/.complete")
+            self.as_user("rm", "-rf", folder)
+            self.as_user("mv", source, folder)
+        finally:
+            self.as_user("rm", "-rf", work)
+        return folder, release["tag"]
+
+    def install(self, appid, folder, dll, upscaler):
+        if upscaler != "xess":
+            problem = self.tool("inspect", int(appid))["fsr_problem"]
+            if problem:
+                raise RuntimeError(problem)
+        self.live_folders.pop(int(appid), None)
+        package, version = self.package()
+        with open(HELPER, "rb") as f:
+            helper = base64.b64encode(zlib.compress(f.read(), 9)).decode()
+        self.step = "Adding it to the game"
+        return self.tool("install", int(appid), folder, dll, package, version, upscaler, helper)
+
+    def live(self, appid, changes):
+        """Read, or with changes set, the settings of the running game."""
+        folder = self.live_folders.get(int(appid))
+        if not folder:
+            info = self.tool("inspect", int(appid))
+            if not info["installed"]:
+                raise RuntimeError("OptiScaler is not installed in this game")
+            folder = self.live_folders[int(appid)] = os.path.realpath(f"{info['dir']}/{info['installed']['folder']}")
+        limits = {"sharp": (-1, 100), "ratio": (0, 3), "fps": (0, 1), "fg": (0, 4)}
+        words = []
+        for key in limits:  # frame generation last: it is the one that can be refused
+            if key in changes:
+                value = float(changes[key])
+                if not limits[key][0] <= value <= limits[key][1]:
+                    raise RuntimeError("setting out of range")
+                words.append(f"{key}={value:g}")
+        return self.tool("live", folder, " ".join(words))

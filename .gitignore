@@ -1,0 +1,8 @@
+node_modules/
+__pycache__/
+*.zip
+.DS_Store
+dist/*.map
+
+# Original screenshots show personal details; only the crops in images/features are shared
+/images/*.jpg

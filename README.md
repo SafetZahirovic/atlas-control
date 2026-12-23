@@ -1,0 +1,140 @@
+# Atlas Control
+
+A [Decky Loader](https://decky.xyz) plugin for the **Acer Predator Atlas 8 (PA08-I51)**. On other devices it does nothing.
+
+**This is a beta.** Until version 1.0, things can still change or break.
+
+## Features
+
+Everything is in Steam's quick access menu, in five tabs. Switch between them with LB and RB.
+
+### Power
+
+<img src="images/features/power.jpg" width="240" alt="Power tab with the mode slider, fans and charge limit"> <img src="images/features/custom-power.jpg" width="240" alt="Custom mode with P1, P2 and processor speed"> <img src="images/features/fans.jpg" width="240" alt="Fan choice for all modes"> <img src="images/features/screen.jpg" width="240" alt="Charge limit, VRR range and the closed Status row">
+
+- **Power modes:** Ultra quiet 12 W, Quiet 15 W, Balanced 20 W, Performance 25 W and Turbo 30 W (40 W while charging)
+- **Custom mode:** a steady limit (P1) of 8-40 W, short bursts (P2) up to 65 W, and low, balanced or high processor speed
+- **Fans:** Automatic, Quiet, Balance or Turbo, used in every power mode
+- **Keep this mode:** uses the same mode again after a restart
+- **Battery charge limit:** stops charging at 60-95 %, or no limit
+- **VRR from 28 Hz** instead of 48 Hz on the built-in screen, for smoother games between 28 and 48 FPS (Bazzite only)
+- **Status:** fan speeds, CPU temperature, power use, power limits, graphics load and clock, and what holds the graphics back
+- **Watts in the overlay:** CPU and GPU power in Steam's performance overlay
+- **System check:** shows what works on your system and writes a report to share
+
+### Lights
+
+<img src="images/features/lights.jpg" width="240" alt="Lights tab with effect, colours and brightness">
+
+- Solid or breathing light, or all lights off
+- Own colour and brightness for the joystick rings and the logo on the back
+- A different colour for each ring
+- Turn custom lighting off to get the original joystick lighting back
+
+### Controls
+
+<img src="images/features/buttons.jpg" width="240" alt="List of changed buttons"> <img src="images/features/vibration.jpg" width="240" alt="Vibration strength, softer mode and tests">
+
+- **Button remapping** through InputPlumber: the face buttons, bumpers, stick presses, D-pad, back buttons (M1 and M2), View, Menu, Guide and the Predator button
+- **Tap and hold:** separate actions for holding View, Menu and the Predator button
+- **More actions:** a button can also open the Steam menu, quick access menu or on-screen keyboard, take a screenshot, or do nothing
+- **Swap** two buttons in one step
+- **Safe to try:** new buttons go back by themselves after 15 seconds unless you keep them
+- **Vibration strength**, set in the controller itself, with a softer mode for when the lowest strength is still too much
+- **Vibration tests** for each motor, and the way games use them
+
+### OptiScaler
+
+<img src="images/features/optiscaler.jpg" width="240" alt="OptiScaler added to a game"> <img src="images/features/frame-generation.jpg" width="240" alt="Frame generation settings">
+
+- Adds [OptiScaler](https://github.com/optiscaler/OptiScaler) to single games, and removes it again
+- Shows which upscalers a game has, and refuses games where it finds anti-cheat software
+- **Upscalers:** XeSS, FSR 4.1.2 or FSR 4.1.2 Lite (FSR in DirectX 12 games only)
+- **Frame generation:** 2x, or 3x and 4x with the XeSS XMX driver
+- **Image:** render resolution, sharpness and an FPS display
+- **Changes while you play:** many settings apply right away. The panel says when a game needs a restart
+
+### Driver
+
+- Installs, updates and removes [xess-xmx-linux](https://github.com/HHHHanasak1/xess-xmx-linux), which lets XeSS use the XMX cores of the Intel graphics
+- Shows the installed and latest version
+
+## Systems
+
+| | Bazzite | SteamOS | CachyOS Handheld |
+|---|---|---|---|
+| Tested on a real Atlas 8 | Yes (Bazzite 45) | **Not yet** | **Not yet** |
+| Power, fans, charge limit, lights, vibration | Works | Expected | Expected |
+| Button remapping | Works | Needs InputPlumber to handle the Atlas 8 | Needs InputPlumber to handle the Atlas 8 |
+| Watts in the overlay | Works | Expected | Expected |
+| VRR from 28 Hz | New, needs testers | Not available | Not available |
+| OptiScaler | Needs a 7z program | Expected | Expected |
+| XeSS XMX driver | Works | Tested by its maker on another handheld | Expected |
+
+"Expected" means that the parts it needs should be there, not that somebody tried it. Features that can't work on your system say why.
+
+**Please help testing:** open the plugin, open *System check* at the bottom of the first tab, choose *Check this system*, and post the report in an issue.
+It holds no names, addresses or serial numbers.
+
+## Install
+
+Copy the zip to the device, then:
+
+```
+sudo unzip -o atlas-control-VERSION.zip -d ~/homebrew/plugins/ && sudo systemctl restart plugin_loader
+```
+
+Only use one program at a time for power limits, fans and lights. Turn those off in SimpleDeckyTDP, PowerControl, HueSync and similar plugins.
+
+## Good to know
+
+- The plugin runs as root, because the power limit, fans and lights need it.
+- Lights and vibration strength are written to the controller's working memory only. Its stored settings are left alone.
+- Changed buttons go back by themselves after 15 seconds unless you confirm them.
+- OptiScaler changes game files. **Do not use it in online games with anti-cheat.**
+- VRR from 28 Hz adds kernel options and only shows up on the exact panel it was tested with (BOE NS080WUM-LX1). If the screen stays black, choose the previous Bazzite entry in the boot menu, or run over SSH:
+
+```
+sudo rpm-ostree kargs --delete-if-present=rd.driver.blacklist=xe --delete-if-present=firmware_class.path=/etc/firmware --delete-if-present=drm.edid_firmware=eDP-1:edid/atlas-28hz.bin
+```
+
+## Build
+
+`npm install && npm run build`
+
+The helper that changes OptiScaler's settings in a running game (`py_modules/atlas-live.asi`) is built from `live/`:
+
+```
+python3 live/layout.py Config.h > live/layout.h   # Config.h from OptiScaler v0.9.5
+x86_64-w64-mingw32-gcc -Os -shared -s -static-libgcc -o py_modules/atlas-live.asi live/atlas-live.c
+```
+
+It sets the same values as OptiScaler's own menu, and does nothing unless every known default value is where it should be.
+
+## Release
+
+`./package.sh` makes the zip on your own computer (run `npm ci` first). Releases are made by GitHub when a version tag is pushed:
+
+1. Raise the version: `npm version 0.18.0 --no-git-tag-version`
+2. Commit and push that change
+3. Tag it: `git tag v0.18.0 && git push origin v0.18.0`
+
+The tag has to match the version, or the release stops. Every 0.x release is marked as a pre-release.
+
+## Use of AI
+
+This plugin is developed with the help of AI: [Claude](https://claude.com/claude-code) by Anthropic is used to write code and documentation, including this README.
+
+- AI can make mistakes, and this plugin runs as root. Read the code before you install it if you want to be sure what it does.
+- The Systems table above shows what has been tried on a real Atlas 8, and what is only expected to work.
+- The plugin itself contains no AI and sends nothing to an AI service.
+
+Found something wrong? Please open an issue.
+
+## Thanks
+
+- LibHandheld and WSGM by Killer Pixel Crew: device protocols (MIT, see LICENSE-LibHandheld.txt)
+- [Atlas8Tweaks](https://github.com/KillerPixelCrew/Atlas8Tweaks): the tested VRR range
+- OptiScaler, xess-xmx-linux and InputPlumber
+
+This is an unofficial project, not affiliated with or endorsed by Acer. Use it at your own risk.
