@@ -4,6 +4,8 @@ A [Decky Loader](https://decky.xyz) plugin for the **Acer Predator Atlas 8 (PA08
 
 **This is a beta.** Until version 1.0, things can still change or break.
 
+**This plugin was made by AI.** See [Use of AI](#use-of-ai).
+
 ## Features
 
 Everything is in Steam's quick access menu, in five tabs. Switch between them with LB and RB.
@@ -123,7 +125,7 @@ The tag has to match the version, or the release stops. Every 0.x release is mar
 
 ## Use of AI
 
-This plugin is developed with the help of AI: [Claude](https://claude.com/claude-code) by Anthropic is used to write code and documentation, including this README.
+This plugin was made by AI. [Claude](https://claude.com/claude-code), Anthropic's AI, wrote the code and the documentation, including this README. A person decides what the plugin should do and tries it on a real Atlas 8.
 
 - AI can make mistakes, and this plugin runs as root. Read the code before you install it if you want to be sure what it does.
 - The Systems table above shows what has been tried on a real Atlas 8, and what is only expected to work.
