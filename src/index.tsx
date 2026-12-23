@@ -2,10 +2,11 @@ import { ButtonItem, ColorPickerModal, ConfirmModal, DialogButton, Field, Focusa
 import { addEventListener, callable, definePlugin, removeEventListener, toaster } from "@decky/api";
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { note, problem } from "./log";
-import { FaChevronDown, FaChevronUp, FaFan, FaGamepad, FaLightbulb, FaMicrochip, FaTachometerAlt } from "react-icons/fa";
+import { FaChevronDown, FaChevronUp, FaFan, FaGamepad, FaLightbulb, FaMicrochip, FaTachometerAlt, FaTv } from "react-icons/fa";
 import { addBadge, refreshBadge } from "./badge";
 import { CollectionSwitch, watchCollection } from "./collection";
 import { Feedback } from "./feedback";
+import { Picture, PictureState, watchColourFilter } from "./picture";
 import { Updates, watchUpdates } from "./update";
 import { switchOverrides } from "./launch";
 import { Overview, Splash } from "./splash";
@@ -16,7 +17,7 @@ interface Lights {
 interface Result { ok: boolean; error: string | null; note?: string | null; }
 interface State {
   supported: boolean; mode?: string | null; fans?: (number | null)[]; temp?: number | null;
-  limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; badge?: boolean; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
+  limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; badge?: boolean; picture?: PictureState; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
 }
 const getState = callable<[], State>("get_state");
 const setMode = callable<[string], Result>("set_mode");
@@ -369,7 +370,7 @@ function Screen({ vrr, refresh }: { vrr: { on: boolean; running: boolean; low: n
     : change(false);
   const restart = vrr.on !== vrr.running;
   return (
-    <PanelSection title="Screen">
+    <PanelSection title="Refresh rate">
       <PanelSectionRow>
         <ToggleField label="VRR from 28 Hz" checked={vrr.on} disabled={busy} onChange={ask}
           description={busy ? "Changing startup options. This can take a minute." : "Instead of 48 Hz. Smoother between 28 and 48 FPS."} />
@@ -920,6 +921,7 @@ function OtherGames() {
 
 const TABS: { id: string; label: string; icon: ReactNode }[] = [
   { id: "power", label: "Power", icon: <FaFan /> },
+  { id: "screen", label: "Screen", icon: <FaTv /> },
   { id: "lights", label: "Lights", icon: <FaLightbulb /> },
   { id: "controls", label: "Controls", icon: <FaGamepad /> },
   { id: "optiscaler", label: "OptiScaler", icon: <FaTachometerAlt /> },
@@ -927,17 +929,47 @@ const TABS: { id: string; label: string; icon: ReactNode }[] = [
 ];
 let lastTab = "power";
 
+const TAB_WIDTH = 62, FADE = 44; // about four and a half tabs fit, so the cut one shows that there are more
+
 function TabBar({ tab, onPick }: { tab: string; onPick: (id: string) => void }) {
+  const bar = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState({ left: false, right: true });
+  const look = () => {
+    const el = bar.current;
+    if (!el?.clientWidth) return; // the menu is closed
+    const left = el.scrollLeft > 4, right = el.scrollLeft < el.scrollWidth - el.clientWidth - 4;
+    setMore((m) => (m.left === left && m.right === right ? m : { left, right }));
+  };
+  // Not scrollIntoView: that would move the whole panel too
+  const bring = (id: string, behavior: ScrollBehavior = "smooth") => {
+    const el = bar.current, one = el?.querySelector<HTMLElement>(`[data-tab="${id}"]`);
+    if (!el?.clientWidth || !one) return;
+    el.scrollTo?.({ left: one.offsetLeft - el.offsetLeft - (el.clientWidth - one.offsetWidth) / 2, behavior });
+  };
+  useEffect(() => bring(tab), [tab]);
+  useEffect(() => {
+    const el = bar.current, Observer = (el?.ownerDocument.defaultView as any)?.ResizeObserver;
+    if (!el || !Observer) return;
+    const observer = new Observer(() => { bring(lastTab, "auto"); look(); }); // also when the menu opens
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const mask = `linear-gradient(to right, ${more.left ? `transparent, #000 ${FADE}px` : "#000, #000"}, ${more.right ? `#000 calc(100% - ${FADE}px), transparent` : "#000"})`;
   return (
-    <Focusable flow-children="horizontal" style={{ display: "flex", gap: 2, padding: "0 6px 12px" }}>
-      {TABS.map((t) => (
-        <DialogButton key={t.id} onClick={() => onPick(t.id)}
-          style={{ minWidth: 0, flex: 1, padding: "8px 0", display: "flex", flexDirection: "column", alignItems: "center", gap: 4,
-            fontSize: 10, lineHeight: "14px", borderBottom: `3px solid ${t.id === tab ? "#1a9fff" : "transparent"}` }}>
-          {t.icon}<span>{t.label}</span>
-        </DialogButton>
-      ))}
-    </Focusable>
+    <div ref={bar} className="atlas-tabs" onScroll={look} style={{ overflowX: "auto", overflowY: "hidden", margin: "0 6px 12px", scrollbarWidth: "none", WebkitMaskImage: mask, maskImage: mask }}>
+      <style>{".atlas-tabs::-webkit-scrollbar { display: none; }"}</style>
+      <Focusable flow-children="horizontal" style={{ display: "flex", gap: 2, width: "max-content" }}>
+        {TABS.map((t) => (
+          <div key={t.id} data-tab={t.id} style={{ flex: "none", width: TAB_WIDTH }}>
+            <DialogButton onClick={() => onPick(t.id)} onGamepadFocus={() => bring(t.id)}
+              style={{ minWidth: 0, width: "100%", padding: "8px 0", display: "flex", flexDirection: "column", alignItems: "center", gap: 4,
+                fontSize: 11, lineHeight: "14px", borderBottom: `3px solid ${t.id === tab ? "#1a9fff" : "transparent"}` }}>
+              {t.icon}<span>{t.label}</span>
+            </DialogButton>
+          </div>
+        ))}
+      </Focusable>
+    </div>
   );
 }
 
@@ -1075,7 +1107,6 @@ function Content() {
         {state.error && <PanelSectionRow><Field label="Controller error" description={state.error} /></PanelSectionRow>}
       </PanelSection>
       {state.charge != null && <Battery limit={state.charge} />}
-      {state.vrr && <Screen vrr={state.vrr} refresh={refresh} />}
       <Downloads on={!!state.screen_off} refresh={refresh} />
       <PanelSection>
         <Accordion id="status" label="Status">
@@ -1098,6 +1129,10 @@ function Content() {
       <SystemCheck />
       <Feedback Press={Press} />
       <Updates Press={Press} fail={fail} />
+      </>}
+      {tab === "screen" && <>
+        {state.picture && <Picture state={state.picture} Press={Press} Steps={Steps} fail={fail} />}
+        {state.vrr && <Screen vrr={state.vrr} refresh={refresh} />}
       </>}
       {tab === "lights" && state.lights && <Lighting saved={state.lights} onSave={(lights) => save({ lights })} />}
       {tab === "controls" && <><Buttons /><Vibration saved={state.rumble ?? 50} savedSoft={state.soft ?? 0} onSave={(rumble, soft) => save({ rumble, soft })} /></>}
@@ -1133,12 +1168,13 @@ export default definePlugin(() => {
   const removeBadge = addBadge();
   const stopCollection = watchCollection();
   const stopUpdates = watchUpdates();
+  const stopFilter = watchColourFilter();
   return {
     name: "Atlas Control",
     titleView: <div className={staticClasses.Title} style={{ display: "flex", alignItems: "center", gap: 8 }}><AtlasIcon />Atlas Control</div>,
     alwaysRender: true, // otherwise a menu on top of the panel makes Decky build it again from the start
     content: <Content />,
     icon: <AtlasIcon />,
-    onDismount() { removeEventListener("xess_update", onUpdate); stopWatching(); removeBadge(); stopCollection(); stopUpdates(); },
+    onDismount() { removeEventListener("xess_update", onUpdate); stopWatching(); removeBadge(); stopCollection(); stopUpdates(); stopFilter(); },
   };
 });

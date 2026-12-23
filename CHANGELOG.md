@@ -2,6 +2,12 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.25.4
+
+- New Screen tab, with the VRR range and new picture settings: brightness, contrast, vibrancy and warmth, with a few presets and your own. They work for the whole screen, in every game without HDR. Everything except Standard costs some frame rate: about 14 % in our test, because Gamescope then has to draw every frame itself.
+- The tabs scroll sideways now, and fade out where there are more.
+- The picture settings stay away while Steam's own Color Filter for colour blindness is on, because both use the same part of the system.
+
 ## 0.24.3
 
 - A small release to test updating from inside the plugin.

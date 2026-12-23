@@ -24,6 +24,7 @@ import time
 import decky
 import atlas_buttons as buttons
 import atlas_feedback as feedback
+import atlas_picture as picture
 import atlas_power as power
 import atlas_report as report
 import atlas_rumble as rumble
@@ -358,7 +359,7 @@ class Plugin:
         self.updater = Updater(decky.DECKY_USER, os.path.dirname(os.path.abspath(__file__)))
         self.update_lock, self.update_task, next_update = asyncio.Lock(), None, next_check
         self.original = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "original-lighting.bin")
-        self.settings = {"keep": False, "mode": None, "lights": dict(DEFAULT_LIGHTS), "strength": None, "soft": 0, "overlay": False, "vrr": False, "screen_off": False, "badge": True, "collections": [], "auto_update": False, "bad_update": None, "buttons": None,
+        self.settings = {"keep": False, "mode": None, "lights": dict(DEFAULT_LIGHTS), "strength": None, "soft": 0, "overlay": False, "vrr": False, "screen_off": False, "badge": True, "collections": [], "auto_update": False, "bad_update": None, "picture": dict(picture.NEUTRAL), "picture_own": None, "picture_is_own": False, "buttons": None,
                          "custom": {"watts": 15, "boost": 15, "speed": "balanced"}, "fan": "auto", "boot": None, "stock": None}
         self.meter, self.gpu = power.Meter(), power.Graphics()
         self.rumble_pad, self.softener, self.pad_strength = None, rumble.Softener(), 50
@@ -378,6 +379,9 @@ class Plugin:
                 self.settings["fan"] = "auto"
             if self.settings["mode"] == "balance":
                 self.settings["mode"] = "balanced"  # its name before 0.13
+            self.settings["picture"] = picture.clean(self.settings["picture"])
+            if self.settings["picture_own"] is not None:
+                self.settings["picture_own"] = picture.clean(self.settings["picture_own"])
             if self.settings["soft"] not in rumble.BURSTS:
                 self.settings["soft"] = 0
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -387,6 +391,8 @@ class Plugin:
         self.button_watch = asyncio.create_task(self._watch_buttons())
         self.limit_watch = asyncio.create_task(self._watch_limits())
         self.vrr_lock, self.vrr_ready = asyncio.Lock(), False
+        self.picture, self.picture_lock, self.picture_error = picture.Picture(decky.DECKY_USER), asyncio.Lock(), None
+        self.colour_filter = None  # Steam's own, "" for none. The panel tells; until then the picture is left alone
         if self.supported:
             try:
                 self.vrr_ready = vrr.possible() and bool(await asyncio.to_thread(vrr.panel))
@@ -424,6 +430,7 @@ class Plugin:
                 last_error = str(e)
             if self._time_asleep() - asleep > 1:
                 relight, shake, asleep = 5, 5, self._time_asleep()
+            await self._show_picture()  # Gamescope forgets it when it restarts
             if relight and self.supported and self.settings["lights"]["enabled"]:
                 errors = await self._apply_lights()
                 relight = relight - 1 if errors else 0
@@ -880,6 +887,7 @@ class Plugin:
         except Exception as e:
             decky.logger.warning("power limit: %s", e)
         try:
+            await self._show_picture(dict(picture.NEUTRAL))
             await asyncio.to_thread(self.overlay.remove)
             if self.settings["vrr"]:
                 await asyncio.to_thread(vrr.turn_off)
@@ -897,6 +905,7 @@ class Plugin:
         for task in (self.games_task, self.update_task):
             if task:
                 task.cancel()
+        await self._show_picture(dict(picture.NEUTRAL))  # without the plugin there is no way to change it back
         await asyncio.to_thread(self.overlay.stop)
         async with self.button_lock:
             await self._undo_buttons()
@@ -1019,7 +1028,7 @@ class Plugin:
         state["mode"] = None if state["error"] else self._wanted()
         follow = await asyncio.to_thread(systemctl, "is-active", FOLLOW_SERVICE)
         state.update(supported=True, temp=cpu_temp(), keep=self.settings["keep"],
-                     lights=self.settings["lights"], rumble=self.pad_strength if self.settings["strength"] is None else self.settings["strength"], soft=self.settings["soft"], overlay=self.settings["overlay"], screen_off=self.settings["screen_off"], badge=self.settings["badge"], vrr=await asyncio.to_thread(self._vrr),
+                     lights=self.settings["lights"], rumble=self.pad_strength if self.settings["strength"] is None else self.settings["strength"], soft=self.settings["soft"], overlay=self.settings["overlay"], screen_off=self.settings["screen_off"], badge=self.settings["badge"], picture={"values": self.settings["picture"], "own": self.settings["picture_own"], "is_own": self.settings["picture_is_own"], "filter": self.colour_filter, "error": self.picture_error}, vrr=await asyncio.to_thread(self._vrr),
                      limit=limit, boost=boost, charging=power.charging(), watts=await asyncio.to_thread(self.meter.watts), gpu=await asyncio.to_thread(self.gpu.read), custom=self.settings["custom"], fan=self.settings["fan"],
                      steam_tdp=await asyncio.to_thread(power.steam_tdp),
                      follow=follow.stdout.strip() == "active")
@@ -1142,6 +1151,52 @@ class Plugin:
             await asyncio.sleep(1)
             await self._apply_lights()
 
+    async def _show_picture(self, values=None, again=False):
+        """values: something else than what was chosen"""
+        if not self.supported or self.colour_filter != "":
+            return
+        async with self.picture_lock:
+            values, before = values or self.settings["picture"], self.picture_error
+            if values == picture.NEUTRAL and self.picture.shown is None and not again:
+                self.picture_error = None
+                return
+            try:
+                await asyncio.to_thread(self.picture.show, values, again)
+                self.picture_error = None
+            except Exception as e:
+                self.picture_error = str(e) or type(e).__name__
+                if self.picture_error != before:
+                    decky.logger.warning("picture: %s", self.picture_error)
+
+    async def set_picture(self, values, own=False):
+        """own: set by hand, and kept for when a preset was tried in between"""
+        if not self.supported:
+            return {"ok": False, "error": "not supported"}
+        if self.colour_filter != "":
+            return {"ok": False, "error": "Steam's Color Filter is on" if self.colour_filter else "could not read Steam's Color Filter setting"}
+        try:
+            self.settings["picture"] = picture.clean(values)
+            self.settings["picture_is_own"] = bool(own)
+            if own:
+                self.settings["picture_own"] = dict(self.settings["picture"])
+        except (ValueError, TypeError) as e:
+            return {"ok": False, "error": str(e)}
+        self._save()
+        await self._show_picture()
+        return {"ok": not self.picture_error, "error": self.picture_error}
+
+    async def set_colour_filter(self, name):
+        """What Steam's own Color Filter is set to, from the panel. None: could not be read"""
+        before, self.colour_filter = self.colour_filter, name if isinstance(name, str) else None
+        if self.colour_filter == "" and before != "":
+            await self._show_picture(again=True)  # also takes away one left by a plugin that was stopped
+        elif self.colour_filter and self.supported:
+            async with self.picture_lock:
+                try:
+                    await asyncio.to_thread(self.picture.release)
+                except Exception as e:
+                    decky.logger.warning("picture: %s", e)
+
     async def set_vrr(self, on):
         if not self.supported or self.vrr_lock.locked():
             return {"ok": False, "error": "already working on it" if self.supported else "not supported"}
@@ -1214,7 +1269,7 @@ class Plugin:
                 ("Joystick lights", rings), ("Logo light", logo), ("Vibration strength", motors),
                 ("Vibration device", lambda: system.need(rumble.find_pad(), "gamepad not found") and None),
                 ("Button remapping", lambda: buttons.device() and None), ("Watts in the overlay", overlay),
-                ("Downloads with the screen off", lambda: system.need(screen.buttons(), "power button not found") and None), ("VRR from 28 Hz", refresh),
+                ("Downloads with the screen off", lambda: system.need(screen.buttons(), "power button not found") and None), ("VRR from 28 Hz", refresh), ("Picture", lambda: self.picture.possible() and None),
                 ("OptiScaler download", lambda: system.need(any(system.has(p) for p in ("7z", "7zz", "7za", "bsdtar")), "no 7z program") and None),
                 ("XeSS XMX installer", lambda: system.need(system.has("runuser") and system.has("curl"), "runuser or curl missing") and None))
         return [dict(zip(("name", "ok", "note"), (title, *system.attempt(job)))) for title, job in jobs]

@@ -19,6 +19,7 @@ Everything is in Steam's quick access menu, in five tabs. Switch between them wi
 - **Fans:** Automatic, Quiet, Balance or Turbo, used in every power mode
 - **Keep this mode:** uses the same mode again after a restart
 - **Battery charge limit:** stops charging at 60-95 %, or no limit
+- **Picture:** brightness, contrast, vibrancy and warmth for the whole screen, with presets. Costs some frame rate while it is used (about 14 % in our test). Not for HDR games, and not together with Steam's own Color Filter
 - **VRR from 28 Hz** instead of 48 Hz on the built-in screen, for smoother games between 28 and 48 FPS (Bazzite only)
 - **Download with screen off:** while Steam downloads, the power button turns the screen off instead of putting the Atlas to sleep. It then uses at most 8 W, turns the joystick lights off (and the back light, with custom lighting on), and sleeps when Steam is done or the battery drops below 20 %. Press the button again to see the progress, and any other button 4 times to go back to Steam
 - **Status:** fan speeds, CPU temperature, power use, power limits, graphics load and clock, and what holds the graphics back
@@ -85,6 +86,7 @@ Download mode, before the screen goes dark and when you press the power button a
 | Button remapping | Works | Needs InputPlumber to handle the Atlas 8 | Needs InputPlumber to handle the Atlas 8 |
 | Watts in the overlay | Works | Expected | Expected |
 | VRR from 28 Hz | New, needs testers | Not available | Not available |
+| Picture | New, needs testers | Not tried yet | Not tried yet |
 | OptiScaler | Needs a 7z program | Expected | Expected |
 | XeSS XMX driver | Works | Tested by its maker on another handheld | Expected |
 
