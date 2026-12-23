@@ -2,6 +2,8 @@ import { ButtonItem, ColorPickerModal, ConfirmModal, DialogButton, Field, Focusa
 import { addEventListener, callable, definePlugin, removeEventListener, toaster } from "@decky/api";
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { FaChevronDown, FaChevronUp, FaFan, FaGamepad, FaLightbulb, FaMicrochip, FaTachometerAlt } from "react-icons/fa";
+import { addBadge, refreshBadge } from "./badge";
+import { CollectionSwitch, watchCollection } from "./collection";
 import { switchOverrides } from "./launch";
 import { Overview, Splash } from "./splash";
 
@@ -11,7 +13,7 @@ interface Lights {
 interface Result { ok: boolean; error: string | null; note?: string | null; }
 interface State {
   supported: boolean; mode?: string | null; fans?: (number | null)[]; temp?: number | null;
-  limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
+  limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; badge?: boolean; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
 }
 const getState = callable<[], State>("get_state");
 const setMode = callable<[string], Result>("set_mode");
@@ -30,6 +32,7 @@ const setOverlay = callable<[boolean], Result>("set_overlay");
 type Check = { system: string; file: string | null; checks: { name: string; ok: boolean; note: string }[] };
 const checkSystem = callable<[], Check>("check_system");
 const setVrr = callable<[boolean], Result>("set_vrr");
+const setBadge = callable<[boolean], Result>("set_badge");
 const setScreenOff = callable<[boolean], Result>("set_screen_off");
 const screenOffNews = callable<[boolean], void>("screen_off_news");
 const screenOffStay = callable<[], void>("screen_off_stay");
@@ -57,7 +60,7 @@ interface Game { appid: number; name: string }
 interface GameInfo extends Game {
   folders: string[]; upscalers: string[]; anticheat: boolean; dll: string; dlls: string[];
   installed: { folder: string; version: string; dll: string; upscaler: string; live: string | null; fsr: boolean } | null;
-  clawdeck: boolean; fsr_problem: string | null;
+  clawdeck: boolean; has_xess: boolean; fsr_problem: string | null;
 }
 const optiGames = callable<[], Reply<Game[]>>("opti_games");
 const optiInspect = callable<[number], Reply<GameInfo>>("opti_inspect");
@@ -384,9 +387,10 @@ function Screen({ vrr, refresh }: { vrr: { on: boolean; running: boolean; low: n
 function watchDownloads() {
   let now: Overview | null = null;
   let told = false;
+  let running = false; // download mode: silence would look like a broken panel, so its end is told as well
   const steam = (window as any).SteamClient;
   const busy = () => !!now && now.update_appid > 0 && !now.paused && now.update_state !== "None" && !Router.MainRunningApp;
-  const tell = () => { const b = busy(); if (b || told) { told = b; screenOffNews(b); } };
+  const tell = () => { const b = busy(); if (b || told || running) { told = b; screenOffNews(b); } };
   const splash = new Splash(() => now, () => { screenOffStay(); }, () => { screenOffStop(); });
   const downloads = steam.Downloads.RegisterForDownloadOverview((o: Overview) => {
     if (o.remote_client_id && o.remote_client_id !== "0") return; // a download on another computer
@@ -394,10 +398,11 @@ function watchDownloads() {
     if (busy() !== told) tell();
   });
   const timer = window.setInterval(tell, 5000);
-  const begin = addEventListener("screen_off_begin", () => { Router.CloseSideMenus(); splash.open(); });
+  const begin = addEventListener("screen_off_begin", () => { running = true; Router.CloseSideMenus(); splash.open(); });
   const dark = addEventListener("screen_dark", () => splash.light(false));
   const lit = addEventListener("screen_lit", () => splash.light(true));
   const end = addEventListener<[string]>("screen_off_end", (reason) => {
+    running = false;
     splash.close();
     if (reason === "done" || reason === "battery") steam.System.SuspendPC();
   });
@@ -858,13 +863,13 @@ function OtherGames() {
           rgOptions={games.map((g) => ({ data: g.appid, label: g.name }))} onChange={(o) => load(o.data)} />
       </PanelSectionRow>
       {checking && <PanelSectionRow><Field label="Checking the game" description="Large games can take a moment" /></PanelSectionRow>}
+      {info?.has_xess && <PanelSectionRow><Field label="This game supports XeSS" description="OptiScaler may not be needed. Look for XeSS in the game's graphics settings first." /></PanelSectionRow>}
       {info?.anticheat && <PanelSectionRow><Field label="Not available" description="This game has anti-cheat software. OptiScaler could get you banned." /></PanelSectionRow>}
       {info?.clawdeck && <PanelSectionRow><Field label="Managed by ClawDeck" description="ClawDeck already added OptiScaler to this game. Remove it there first, or keep using it there." /></PanelSectionRow>}
       {info && !info.folders.length && <PanelSectionRow><Field label="Not available" description="No Windows version of this game was found. Force a Proton version in its compatibility settings first." /></PanelSectionRow>}
       {info && usable && <>
         <PanelSectionRow>
-          <Field label="Upscalers found" description={info.upscalers.includes("XeSS") ? "This game already has XeSS, so try its own setting first."
-            : info.upscalers.length ? undefined : "OptiScaler needs a game with DLSS, FSR 2 or newer, or XeSS. It can be hidden inside the game, so check its graphics settings."}>
+          <Field label="Upscalers found" description={info.upscalers.length ? undefined : "OptiScaler needs a game with DLSS, FSR 2 or newer, or XeSS. It can be hidden inside the game, so check its graphics settings."}>
             {info.upscalers.join(", ") || "None"}
           </Field>
         </PanelSectionRow>
@@ -1092,7 +1097,16 @@ function Content() {
       </>}
       {tab === "lights" && state.lights && <Lighting saved={state.lights} onSave={(lights) => save({ lights })} />}
       {tab === "controls" && <><Buttons /><Vibration saved={state.rumble ?? 50} savedSoft={state.soft ?? 0} onSave={(rumble, soft) => save({ rumble, soft })} /></>}
-      {tab === "optiscaler" && <OtherGames />}
+      {tab === "optiscaler" && <>
+        <OtherGames />
+        <PanelSection title="Library">
+          <PanelSectionRow>
+            <ToggleField label="XeSS badge" description="In your library and on a game's page, for games known to support XeSS. The list is updated once a week and is not complete." checked={!!state.badge}
+              onChange={async (v) => { fail("XeSS badge", await setBadge(v)); refreshBadge(); await refresh(); }} />
+          </PanelSectionRow>
+          <PanelSectionRow><CollectionSwitch fail={fail} /></PanelSectionRow>
+        </PanelSection>
+      </>}
       {tab === "driver" && <XessPanel />}
     </Focusable>
   );
@@ -1112,12 +1126,14 @@ export default definePlugin(() => {
   const onUpdate = addEventListener<[string]>("xess_update", (tag) =>
     toaster.toast({ title: "XeSS XMX driver", body: `Version ${tag} is available` }));
   const stopWatching = watchDownloads();
+  const removeBadge = addBadge();
+  const stopCollection = watchCollection();
   return {
     name: "Atlas Control",
     titleView: <div className={staticClasses.Title} style={{ display: "flex", alignItems: "center", gap: 8 }}><AtlasIcon />Atlas Control</div>,
     alwaysRender: true, // otherwise a menu on top of the panel makes Decky build it again from the start
     content: <Content />,
     icon: <AtlasIcon />,
-    onDismount() { removeEventListener("xess_update", onUpdate); stopWatching(); },
+    onDismount() { removeEventListener("xess_update", onUpdate); stopWatching(); removeBadge(); stopCollection(); },
   };
 });

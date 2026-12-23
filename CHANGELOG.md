@@ -1,0 +1,28 @@
+# Changelog
+
+Each version's section is shown as "What's new" on its GitHub release.
+
+## 0.22.0
+
+- Games known to support XeSS get an XeSS badge on their cover in the library and on their page in Steam, installed or not. You can turn it off in the OptiScaler tab.
+- The list of XeSS games is our own and starts with 66 games. It updates itself once a week, and you can suggest games on GitHub.
+- New XeSS collection: turn it on in the OptiScaler tab to get a Steam collection with the XeSS games in your library. It is off by default.
+- Installed games with XeSS files of their own get the badge even if they are not on the list.
+- The OptiScaler tab tells you when the selected game already supports XeSS, so OptiScaler may not be needed.
+- XeSS files that came from OptiScaler are not mistaken for the game's own.
+- Fixed: in download mode the dark screen could start flashing after about a minute on battery, when Steam wanted to dim it.
+- Fixed: the device did not go to sleep after the last download in download mode.
+- Fixed: the system check always said NO for downloads with the screen off.
+
+## 0.18.4
+
+- New download mode: turn it on in the Power tab, and the power button lets downloads finish with the screen off instead of going to sleep.
+- A splash screen shows for 5 seconds before the screen goes dark. Press the power button again to see the progress, or any button 4 times to leave.
+- The ring and back lights are off and power is limited to 8 W while it downloads.
+- With a game open, the power button puts the device to sleep as usual.
+- New logo.
+
+## 0.17.1
+
+- First public release: power modes and fans, lighting, controller buttons and vibration, charge limit, OptiScaler and the XeSS XMX driver.
+- Status and System check are folded away in the Power tab until you open them.

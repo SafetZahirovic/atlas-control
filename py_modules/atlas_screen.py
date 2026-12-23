@@ -17,6 +17,7 @@ import time
 INPUT = "/sys/class/input"
 DEV = "/dev/input"
 BACKLIGHT = "/sys/class/backlight"
+OFF = "4"  # FB_BLANK_POWERDOWN, for bl_power
 KEY_POWER = 116
 EV_KEY = 1
 EVIOCGRAB = 0x40044590
@@ -40,6 +41,7 @@ UNIT = "atlas-screen-off.service"
 GUARD = """while [ -e "$1" ] && [ -d "/proc/$2" ]; do sleep 1; done
 [ -e "$1" ] || exit 0
 [ "$(cat "$3")" = 0 ] && echo "$4" > "$3"
+[ -e "$9" ] && echo 0 > "$9"
 echo "$8" > "$7"
 echo "$6" > "$5"
 rm -f "$1"
@@ -187,13 +189,17 @@ class PowerButton:
 
 
 class Dark:
-    """Turns the screen's light off and on. It is always on again at the end of "with"."""
+    """Turns the screen's light off and on. It is always on again at the end of "with".
+
+    Brightness 0 is not enough: Steam dims the screen when nobody touches the device, which would turn the light on again.
+    Everybody may write the brightness, but only root bl_power, and with that off the light stays off at any brightness."""
 
     def __init__(self):
         found = sorted(glob.glob(f"{BACKLIGHT}/*/brightness"))
         if not found:
             raise RuntimeError("no backlight found")
-        self.file, self.dark = found[0], False
+        self.file, self.dark, self.touched = found[0], False, 0
+        self.power = self.file.removesuffix("brightness") + "bl_power"
         self.before = read(self.file)
         if not self.before or int(self.before) == 0:
             raise RuntimeError("the screen is already off")
@@ -209,13 +215,26 @@ class Dark:
         now = read(self.file)
         if not self.dark and now and int(now):
             self.before = now  # the user can change the brightness while the screen is on
-        self.dark = True
-        if now != "0":
+        elif self.dark and now != self.last:
+            self.touched += 1
+        if not self.dark or (now != "0" and not self._off()):
+            self.dark = True  # first, so a failure halfway is put right too
             write(self.file, 0)
+            now = "0"
+        if not self._off() and os.path.exists(self.power):
+            write(self.power, OFF)
+        self.last = now
+
+    def _off(self):
+        return read(self.power) == OFF
 
     def light(self):
         if self.dark:
-            write(self.file, self.before)
+            try:
+                write(self.file, self.before)  # still dark, so the change can't be seen
+            finally:
+                if self._off():
+                    write(self.power, 0)
             self.dark = False
 
 
@@ -237,9 +256,9 @@ def _run(*command):
 class Guard:
     """The unit that keeps the device awake, from "with" until its end."""
 
-    def __init__(self, light, limits):
-        """light: (file, value); limits: ((file, value) of the long limit, the same of the short one)"""
-        self.values = [str(v) for pair in (light, *limits) for v in pair]
+    def __init__(self, light, limits, power):
+        """light: (file, value); power: its bl_power file; limits: ((file, value) of the long limit, the same of the short one)"""
+        self.values = [str(v) for pair in (light, *limits) for v in pair] + [power]
 
     def __enter__(self):
         write(FLAG, "")
@@ -292,7 +311,7 @@ class ScreenOff:
         """Keeps the device awake from here on. The screen stays on until watch()."""
         dark = Dark()
         try:
-            for part in (Guard((dark.file, dark.before), limits), dark):
+            for part in (Guard((dark.file, dark.before), limits, dark.power), dark):
                 part.__enter__()
                 self.parts.append(part)
         except BaseException:

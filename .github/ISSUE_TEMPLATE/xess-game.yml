@@ -1,0 +1,27 @@
+name: XeSS game
+description: Suggest a game for the XeSS badge, or report a wrong one
+title: "XeSS: "
+body:
+  - type: input
+    id: link
+    attributes:
+      label: Steam store link
+      placeholder: https://store.steampowered.com/app/1716740/
+    validations:
+      required: true
+  - type: dropdown
+    id: change
+    attributes:
+      label: What should change?
+      options:
+        - Add it, the game supports XeSS
+        - Remove it, the game does not support XeSS
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: How do you know?
+      description: A link to the developer's announcement or patch notes, or a screenshot of the game's graphics settings without OptiScaler. Please do not copy entries from other sites' lists.
+    validations:
+      required: true

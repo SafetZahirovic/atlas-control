@@ -116,10 +116,27 @@ def fsr_problem():
         return str(e)
 
 
-def inspect(appid):
+def has_xess(appid):
+    """Whether an installed game brings XeSS files of its own."""
+    return any(g["appid"] == int(appid) for g in games()) and inspect(appid, False)["has_xess"]
+
+
+def with_xess():
+    """-> every installed game that brings XeSS files of its own"""
+    out = []
+    for item in games():
+        try:
+            if inspect(item["appid"], False)["has_xess"]:
+                out.append(item["appid"])
+        except (Problem, OSError, ValueError, KeyError, TypeError):  # one odd game must not hide the others
+            pass
+    return out
+
+
+def inspect(appid, details=True):
     found = game(appid)
     base = found["dir"]
-    folders, upscalers, protected, installed, other = {}, set(), False, None, False
+    folders, upscalers, protected, installed, other, foreign = {}, set(), False, None, False, False
     framegen = set()
     for path, dirs, files in os.walk(base):
         depth = os.path.relpath(path, base).count(os.sep)
@@ -133,6 +150,8 @@ def inspect(appid):
             ours = {f["path"] for f in data["files"] if not f["backup"]}
         else:
             ours = set()
+            # OptiScaler from elsewhere: its XeSS files look like the game's own.
+            foreign = foreign or any(n.lower() in ("optiscaler.ini", "optiscaler.dll") for n in files)
         for name in files:
             if name in ours:
                 continue
@@ -150,7 +169,7 @@ def inspect(appid):
     ranked = sorted(folders, key=folders.get, reverse=True)[:6]
     free = [d for d in DLLS if ranked and not os.path.exists(f"{base}/{ranked[0]}/{d}.dll")]
     return {**found, "folders": ranked, "upscalers": sorted(upscalers), "anticheat": protected, "installed": installed,
-            "clawdeck": other, "framegen": [f for f in FG_SOURCES if f in framegen], "driver": has_driver(), "fsr_problem": fsr_problem(),
+            "clawdeck": other, "has_xess": "XeSS" in upscalers and not (other or foreign), "framegen": [f for f in FG_SOURCES if f in framegen], "driver": has_driver(), "fsr_problem": fsr_problem() if details else None,
             "dll": installed["dll"] if installed else (free or ["dxgi"])[0], "dlls": list(DLLS)}
 
 
@@ -499,7 +518,7 @@ def switch(appid, upscaler, running):
 if __name__ == "__main__":
     request = json.loads(sys.argv[1])
     try:
-        action = {"games": games, "inspect": inspect, "install": install, "remove": remove,
+        action = {"games": games, "inspect": inspect, "has_xess": has_xess, "with_xess": with_xess, "install": install, "remove": remove,
                   "settings": settings, "save": save_settings, "live": tell_game, "switch": switch}[request["action"]]
         print(json.dumps({"ok": True, "result": action(*request["args"])}))
     except (Problem, OSError) as e:

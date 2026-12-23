@@ -28,6 +28,7 @@ import atlas_system as system
 import atlas_vrr as vrr
 from atlas_keys import Keyboard
 from atlas_optiscaler import Optiscaler
+from atlas_games import XessGames
 from atlas_xess import Xess
 
 REPORT_ID = 0xA0
@@ -343,9 +344,11 @@ class Plugin:
         self.keyboard, self.key_lock = Keyboard(), asyncio.Lock()
         self.button_lock, self.button_trial, self.button_error = asyncio.Lock(), None, None
         self.takeovers = []
-        next_check = time.monotonic() + 60  # let the network come up first
+        next_check = next_games = time.monotonic() + 60  # let the network come up first
+        self.games = XessGames(decky.DECKY_PLUGIN_SETTINGS_DIR)
+        self.games_task, looked = None, False
         self.original = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "original-lighting.bin")
-        self.settings = {"keep": False, "mode": None, "lights": dict(DEFAULT_LIGHTS), "strength": None, "soft": 0, "overlay": False, "vrr": False, "screen_off": False, "buttons": None,
+        self.settings = {"keep": False, "mode": None, "lights": dict(DEFAULT_LIGHTS), "strength": None, "soft": 0, "overlay": False, "vrr": False, "screen_off": False, "badge": True, "collections": [], "buttons": None,
                          "custom": {"watts": 15, "boost": 15, "speed": "balanced"}, "fan": "auto", "boot": None, "stock": None}
         self.meter, self.gpu = power.Meter(), power.Graphics()
         self.rumble_pad, self.softener, self.pad_strength = None, rumble.Softener(), 50
@@ -421,7 +424,26 @@ class Plugin:
                 next_check = time.monotonic() + 3600
                 if self.xess.status()["installed"] and self.xess.due():
                     self._start_xess("check", quiet=True)
+            if (self.supported and (self.settings["badge"] or self.settings["collections"]) and time.monotonic() > next_games
+                    and (not self.games_task or self.games_task.done())):
+                next_games = time.monotonic() + 3600
+                self.games_task = asyncio.create_task(self._refresh_games(not looked))
+                looked = True
             await asyncio.sleep(RECHECK_SECONDS)
+
+    async def _refresh_games(self, look):
+        """The XeSS list: once a week from GitHub, and once per start from the installed games."""
+        changed = False
+        if look:
+            found = (await self._opti(self.opti.tool, "with_xess"))["result"]
+            changed = bool(found) and await asyncio.to_thread(self.games.remember, found)
+        if self.games.due():
+            try:
+                changed = await asyncio.to_thread(self.games.update, self.xess.curl) or changed
+            except Exception as e:  # tried again in an hour
+                decky.logger.info("list of XeSS games: %s", e)
+        if changed:
+            await decky.emit("xess_games")
 
     @staticmethod
     def _time_asleep():
@@ -717,6 +739,43 @@ class Plugin:
     async def opti_inspect(self, appid):
         return await self._opti(self.opti.tool, "inspect", int(appid))
 
+    async def set_badge(self, on):
+        if not self.supported:
+            return {"ok": False, "error": "not supported"}
+        self.settings["badge"] = bool(on)
+        self._save()
+        return {"ok": True, "error": None}
+
+    async def xess_badge(self, appid):
+        """For the badge on a game's page in Steam."""
+        if not self.supported or not self.settings["badge"]:
+            return False
+        if int(appid) in self.games.known():
+            return True
+        if (await self._opti(self.opti.tool, "has_xess", int(appid)))["result"] is not True:
+            return False
+        await asyncio.to_thread(self.games.remember, [appid])
+        return True
+
+    async def xess_collection(self):
+        """The Steam collections the panel made, one per Steam account, and the games that belong in them."""
+        return {"ours": self.settings["collections"], "games": self.games.known() if self.supported else []}
+
+    async def save_xess_collection(self, collection, games):
+        """Remember a collection as ours, or forget it (games = None). Only these are ever changed or deleted."""
+        if not self.supported:
+            return {"ok": False, "error": "not supported"}
+        if not isinstance(collection, str) or not 0 < len(collection) <= 100:
+            return {"ok": False, "error": "unexpected collection"}
+        others = [c for c in self.settings["collections"] if c["id"] != collection]
+        self.settings["collections"] = others + ([{"id": collection, "games": [int(a) for a in games]}] if games is not None else [])
+        self._save()
+        return {"ok": True, "error": None}
+
+    async def xess_games(self):
+        """For the badges on the covers in the library."""
+        return self.games.known() if self.supported and self.settings["badge"] else []
+
     async def opti_install(self, appid, folder, dll, upscaler):
         return await self._opti_change(self.opti.install, appid, folder, dll, upscaler)
 
@@ -766,6 +825,8 @@ class Plugin:
             await self.screen_task
         self.button_watch.cancel()
         self.limit_watch.cancel()
+        if self.games_task:
+            self.games_task.cancel()
         await asyncio.to_thread(self.overlay.stop)
         async with self.button_lock:
             await self._undo_buttons()
@@ -887,7 +948,7 @@ class Plugin:
         state["mode"] = None if state["error"] else self._wanted()
         follow = await asyncio.to_thread(systemctl, "is-active", FOLLOW_SERVICE)
         state.update(supported=True, temp=cpu_temp(), keep=self.settings["keep"],
-                     lights=self.settings["lights"], rumble=self.pad_strength if self.settings["strength"] is None else self.settings["strength"], soft=self.settings["soft"], overlay=self.settings["overlay"], screen_off=self.settings["screen_off"], vrr=await asyncio.to_thread(self._vrr),
+                     lights=self.settings["lights"], rumble=self.pad_strength if self.settings["strength"] is None else self.settings["strength"], soft=self.settings["soft"], overlay=self.settings["overlay"], screen_off=self.settings["screen_off"], badge=self.settings["badge"], vrr=await asyncio.to_thread(self._vrr),
                      limit=limit, boost=boost, charging=power.charging(), watts=await asyncio.to_thread(self.meter.watts), gpu=await asyncio.to_thread(self.gpu.read), custom=self.settings["custom"], fan=self.settings["fan"],
                      steam_tdp=await asyncio.to_thread(power.steam_tdp),
                      follow=follow.stdout.strip() == "active")
@@ -986,12 +1047,14 @@ class Plugin:
                         await asyncio.to_thread(power.set_limits, *(value for _, value in before))
                 except Exception as e:
                     decky.logger.warning("screen on, power limit: %s", e)
+            touched = off.parts[-1].touched
             try:
                 await asyncio.to_thread(off.end)
             except Exception as e:
                 decky.logger.error("screen on: %s", e)
             self.dark = False
-        decky.logger.info("download mode for %d s, ended by: %s", time.monotonic() - started, reason)
+        decky.logger.info("download mode for %d s, ended by: %s; brightness changed %d times by others in the dark",
+                          time.monotonic() - started, reason, touched)
         if reason in ("done", "battery"):  # the panel answers with sleep, so the lights have to be ready
             await self._relight(lights)
             await decky.emit("screen_off_end", reason)
@@ -1067,7 +1130,7 @@ class Plugin:
         def logo():
             system.need(find_hid("00000CF2:00005130", 0xFF5A, ("feature", 0xA4), 10), "logo light not found")
 
-        def screen():
+        def refresh():
             system.need(vrr.possible(), "only on Bazzite for now")
             system.need(vrr.panel(), "not the screen it was tested on")
             return "%d-%d Hz now" % (vrr.current() or (0, 0))
@@ -1080,7 +1143,7 @@ class Plugin:
                 ("Joystick lights", rings), ("Logo light", logo), ("Vibration strength", motors),
                 ("Vibration device", lambda: system.need(rumble.find_pad(), "gamepad not found") and None),
                 ("Button remapping", lambda: buttons.device() and None), ("Watts in the overlay", overlay),
-                ("Downloads with the screen off", lambda: system.need(screen.buttons(), "power button not found") and None), ("VRR from 28 Hz", screen),
+                ("Downloads with the screen off", lambda: system.need(screen.buttons(), "power button not found") and None), ("VRR from 28 Hz", refresh),
                 ("OptiScaler download", lambda: system.need(any(system.has(p) for p in ("7z", "7zz", "7za", "bsdtar")), "no 7z program") and None),
                 ("XeSS XMX installer", lambda: system.need(system.has("runuser") and system.has("curl"), "runuser or curl missing") and None))
         return [dict(zip(("name", "ok", "note"), (title, *system.attempt(job)))) for title, job in jobs]

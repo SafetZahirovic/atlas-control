@@ -55,7 +55,15 @@ Download mode, before the screen goes dark and when you press the power button a
 <img src="images/features/optiscaler.jpg" width="240" alt="OptiScaler added to a game"> <img src="images/features/frame-generation.jpg" width="240" alt="Frame generation settings">
 
 - Adds [OptiScaler](https://github.com/optiscaler/OptiScaler) to single games, and removes it again
-- Shows which upscalers a game has, and refuses games where it finds anti-cheat software
+- Shows which upscalers a game has, tells you when it already supports XeSS, and refuses games where it finds anti-cheat software
+- **XeSS badge** on covers in the library and on a game's page, for games known to support XeSS, installed or not. You can turn it off
+  - The names come from [our own list](xess-games.json), checked against the games' announcements on Steam. It is not complete: no badge does not mean no XeSS
+  - The plugin downloads the list from GitHub once a week while the badge or the collection is on, and sends nothing about your library
+  - Installed games with XeSS files of their own get the badge too
+- **XeSS collection**, off by default: a Steam collection with the XeSS games in your library, which grows with the list
+  - It is saved to your Steam account, so your other computers show it too. The plugin never changes your other collections
+  - Games you take out stay out. Turning it off deletes the collection, not the games. Turn it off before you uninstall the plugin if you don't want to keep it
+- Is a game missing or wrong? [Suggest it](https://github.com/SafetZahirovic/atlas-control/issues/new?template=xess-game.yml)
 - **Upscalers:** XeSS, FSR 4.1.2 or FSR 4.1.2 Lite (FSR in DirectX 12 games only)
 - **Frame generation:** 2x, or 3x and 4x with the XeSS XMX driver
 - **Image:** render resolution, sharpness and an FPS display
@@ -126,7 +134,7 @@ It sets the same values as OptiScaler's own menu, and does nothing unless every 
 2. Commit and push that change
 3. Tag it: `git tag v0.18.0 && git push origin v0.18.0`
 
-The tag has to match the version, or the release stops. Every 0.x release is marked as a pre-release.
+The tag has to match the version, and `CHANGELOG.md` needs a section for it, or the release stops. The notes of every 0.x release say that it is a beta.
 
 ## Use of AI
 

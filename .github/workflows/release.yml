@@ -1,5 +1,5 @@
 # Publishes a release when a version tag is pushed, for example v0.18.0.
-# Every 0.x version is marked as a pre-release (beta). From 1.0.0 on they are normal releases.
+# What is new comes from that version's section in CHANGELOG.md.
 name: Release
 
 on:
@@ -36,6 +36,9 @@ jobs:
             exit 1
           fi
 
+      - name: Read what is new from CHANGELOG.md
+        run: ./release-notes.sh "${GITHUB_REF_NAME#v}" > notes.md
+
       - name: Install build tools
         run: npm ci --ignore-scripts
 
@@ -53,11 +56,5 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          options=()
-          notes="Install instructions are in the README."
-          if [[ "$version" == 0.* ]]; then
-            options+=(--prerelease)
-            notes="**This is a beta.** Things can still change or break. $notes"
-          fi
           gh release create "$GITHUB_REF_NAME" "atlas-control-$version.zip" \
-            --verify-tag --title "Atlas Control $version" --notes "$notes" --generate-notes "${options[@]}"
+            --verify-tag --latest --title "atlas-control: $GITHUB_REF_NAME" --notes-file notes.md --generate-notes

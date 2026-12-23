@@ -13,7 +13,7 @@ npm run build
 # Decky uses this folder name for the plugin. Only what the plugin needs goes in.
 plugin="$work/Atlas Control"
 mkdir -p "$plugin/dist" "$plugin/py_modules"
-cp LICENSE LICENSE-LibHandheld.txt README.md main.py package.json plugin.json "$plugin/"
+cp LICENSE LICENSE-LibHandheld.txt README.md main.py package.json plugin.json xess-games.json "$plugin/"
 cp dist/index.js "$plugin/dist/"
 cp py_modules/*.py py_modules/atlas-live.asi "$plugin/py_modules/"
 
