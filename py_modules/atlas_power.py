@@ -44,6 +44,11 @@ def limits():
     return tuple(int(read(path)) for path in _files())
 
 
+def limits_now():
+    """-> ((file, value) of the long limit, the same of the short one)"""
+    return tuple(zip(_files(), limits()))
+
+
 def set_limits(long_term, short_term):
     wanted, files = (long_term, short_term), _files()
     # Never let the short limit be below the long one on the way.

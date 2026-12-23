@@ -1,3 +1,5 @@
+<img src="images/splash.png" alt="Atlas Control: power, lights, buttons and downloads for the Acer Predator Atlas 8">
+
 # Atlas Control
 
 A [Decky Loader](https://decky.xyz) plugin for the **Acer Predator Atlas 8 (PA08-I51)**. On other devices it does nothing.
@@ -18,9 +20,14 @@ Everything is in Steam's quick access menu, in five tabs. Switch between them wi
 - **Keep this mode:** uses the same mode again after a restart
 - **Battery charge limit:** stops charging at 60-95 %, or no limit
 - **VRR from 28 Hz** instead of 48 Hz on the built-in screen, for smoother games between 28 and 48 FPS (Bazzite only)
+- **Download with screen off:** while Steam downloads, the power button turns the screen off instead of putting the Atlas to sleep. It then uses at most 8 W, turns the joystick lights off (and the back light, with custom lighting on), and sleeps when Steam is done or the battery drops below 20 %. Press the button again to see the progress, and any other button 4 times to go back to Steam
 - **Status:** fan speeds, CPU temperature, power use, power limits, graphics load and clock, and what holds the graphics back
 - **Watts in the overlay:** CPU and GPU power in Steam's performance overlay
 - **System check:** shows what works on your system and writes a report to share
+
+Download mode, before the screen goes dark and when you press the power button again (preview with an example game):
+
+<img src="images/features/download-mode.png" width="480" alt="Finishing downloads before sleeping: the game, its progress, the time left and the queue">
 
 ### Lights
 

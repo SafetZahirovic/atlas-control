@@ -3,6 +3,7 @@ import { addEventListener, callable, definePlugin, removeEventListener, toaster 
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { FaChevronDown, FaChevronUp, FaFan, FaGamepad, FaLightbulb, FaMicrochip, FaTachometerAlt } from "react-icons/fa";
 import { switchOverrides } from "./launch";
+import { Overview, Splash } from "./splash";
 
 interface Lights {
   enabled: boolean; effect: "solid" | "breathing" | "off"; left: string; right: string; logo: string; brightness: number; logo_brightness: number; speed: number;
@@ -10,7 +11,7 @@ interface Lights {
 interface Result { ok: boolean; error: string | null; note?: string | null; }
 interface State {
   supported: boolean; mode?: string | null; fans?: (number | null)[]; temp?: number | null;
-  limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
+  limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
 }
 const getState = callable<[], State>("get_state");
 const setMode = callable<[string], Result>("set_mode");
@@ -29,6 +30,10 @@ const setOverlay = callable<[boolean], Result>("set_overlay");
 type Check = { system: string; file: string | null; checks: { name: string; ok: boolean; note: string }[] };
 const checkSystem = callable<[], Check>("check_system");
 const setVrr = callable<[boolean], Result>("set_vrr");
+const setScreenOff = callable<[boolean], Result>("set_screen_off");
+const screenOffNews = callable<[boolean], void>("screen_off_news");
+const screenOffStay = callable<[], void>("screen_off_stay");
+const screenOffStop = callable<[], void>("screen_off_stop");
 const setKeep = callable<[boolean], void>("set_keep");
 const stopFollow = callable<[], boolean>("stop_follow");
 
@@ -371,6 +376,52 @@ function Screen({ vrr, refresh }: { vrr: { on: boolean; running: boolean; low: n
         </PanelSectionRow>
       )}
       {!restart && vrr.on && vrr.low !== null && vrr.low > 28 && <PanelSectionRow><Field label="Not in use" description="Linux did not accept the wider range." /></PanelSectionRow>}
+    </PanelSection>
+  );
+}
+
+/** Tells the backend about Steam's downloads for as long as the plugin runs, also while the panel is closed. */
+function watchDownloads() {
+  let now: Overview | null = null;
+  let told = false;
+  const steam = (window as any).SteamClient;
+  const busy = () => !!now && now.update_appid > 0 && !now.paused && now.update_state !== "None" && !Router.MainRunningApp;
+  const tell = () => { const b = busy(); if (b || told) { told = b; screenOffNews(b); } };
+  const splash = new Splash(() => now, () => { screenOffStay(); }, () => { screenOffStop(); });
+  const downloads = steam.Downloads.RegisterForDownloadOverview((o: Overview) => {
+    if (o.remote_client_id && o.remote_client_id !== "0") return; // a download on another computer
+    now = o;
+    if (busy() !== told) tell();
+  });
+  const timer = window.setInterval(tell, 5000);
+  const begin = addEventListener("screen_off_begin", () => { Router.CloseSideMenus(); splash.open(); });
+  const dark = addEventListener("screen_dark", () => splash.light(false));
+  const lit = addEventListener("screen_lit", () => splash.light(true));
+  const end = addEventListener<[string]>("screen_off_end", (reason) => {
+    splash.close();
+    if (reason === "done" || reason === "battery") steam.System.SuspendPC();
+  });
+  // The backend has the power button during a download. This passes on what is meant for Steam.
+  const press = addEventListener<[string]>("screen_power", (kind) => { steam.URL.ExecuteSteamURL(`steam://${kind}powerpress`); });
+  return () => {
+    downloads.unregister();
+    window.clearInterval(timer);
+    splash.close();
+    removeEventListener("screen_off_begin", begin);
+    removeEventListener("screen_dark", dark);
+    removeEventListener("screen_lit", lit);
+    removeEventListener("screen_off_end", end);
+    removeEventListener("screen_power", press);
+  };
+}
+
+function Downloads({ on, refresh }: { on: boolean; refresh: () => Promise<void> }) {
+  return (
+    <PanelSection title="Downloads">
+      <PanelSectionRow>
+        <ToggleField label="Download with screen off" checked={on} onChange={async (v) => { fail("Screen off", await setScreenOff(v)); await refresh(); }}
+          description="While Steam downloads, the power button turns the screen off instead of sleeping. Press it again to see the progress. Uses at most 8 W with the joystick lights off, and the back light too if you use custom lighting. Sleeps when the downloads are done." />
+      </PanelSectionRow>
     </PanelSection>
   );
 }
@@ -1018,6 +1069,7 @@ function Content() {
       </PanelSection>
       {state.charge != null && <Battery limit={state.charge} />}
       {state.vrr && <Screen vrr={state.vrr} refresh={refresh} />}
+      <Downloads on={!!state.screen_off} refresh={refresh} />
       <PanelSection>
         <Accordion id="status" label="Status">
           <PanelSectionRow><Field label="Fan 1">{show(state.fans?.[0], "RPM")}</Field></PanelSectionRow>
@@ -1047,25 +1099,25 @@ function Content() {
 }
 
 /** A handheld with a power gauge on its screen. */
+// The same shapes as images/logo.svg
 const AtlasIcon = () => (
-  <svg viewBox="0 0 64 64" width="1.25em" height="1.25em" fill="none" stroke="currentColor" strokeWidth={4} strokeLinecap="round" strokeLinejoin="round">
-    <rect x="2" y="11" width="60" height="42" rx="13" />
-    <path d="M19 42a13.5 13.5 0 1 1 26 0" />
-    <path d="M32 40l6.5-9" />
-    <circle cx="10.5" cy="25" r="3" fill="currentColor" stroke="none" />
-    <circle cx="53.5" cy="39" r="3" fill="currentColor" stroke="none" />
+  <svg viewBox="32 36 192 192" width="1.25em" height="1.25em" fill="currentColor">
+    <path d="M42 228H86V84L42 128Z" />
+    <path d="M106 228H150V36L106 80Z" />
+    <path d="M170 228H214V120L170 164Z" />
   </svg>
 );
 
 export default definePlugin(() => {
   const onUpdate = addEventListener<[string]>("xess_update", (tag) =>
     toaster.toast({ title: "XeSS XMX driver", body: `Version ${tag} is available` }));
+  const stopWatching = watchDownloads();
   return {
     name: "Atlas Control",
     titleView: <div className={staticClasses.Title} style={{ display: "flex", alignItems: "center", gap: 8 }}><AtlasIcon />Atlas Control</div>,
     alwaysRender: true, // otherwise a menu on top of the panel makes Decky build it again from the start
     content: <Content />,
     icon: <AtlasIcon />,
-    onDismount() { removeEventListener("xess_update", onUpdate); },
+    onDismount() { removeEventListener("xess_update", onUpdate); stopWatching(); },
   };
 });

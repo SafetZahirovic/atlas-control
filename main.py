@@ -22,6 +22,7 @@ import decky
 import atlas_buttons as buttons
 import atlas_power as power
 import atlas_rumble as rumble
+import atlas_screen as screen
 from atlas_overlay import Overlay
 import atlas_system as system
 import atlas_vrr as vrr
@@ -344,7 +345,7 @@ class Plugin:
         self.takeovers = []
         next_check = time.monotonic() + 60  # let the network come up first
         self.original = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "original-lighting.bin")
-        self.settings = {"keep": False, "mode": None, "lights": dict(DEFAULT_LIGHTS), "strength": None, "soft": 0, "overlay": False, "vrr": False, "buttons": None,
+        self.settings = {"keep": False, "mode": None, "lights": dict(DEFAULT_LIGHTS), "strength": None, "soft": 0, "overlay": False, "vrr": False, "screen_off": False, "buttons": None,
                          "custom": {"watts": 15, "boost": 15, "speed": "balanced"}, "fan": "auto", "boot": None, "stock": None}
         self.meter, self.gpu = power.Meter(), power.Graphics()
         self.rumble_pad, self.softener, self.pad_strength = None, rumble.Softener(), 50
@@ -368,6 +369,8 @@ class Plugin:
                 self.settings["soft"] = 0
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass
+        self.screen, self.screen_task, self.screen_retry, self.screen_error, self.dark, self.lowest, self.unlit = (
+            screen.ScreenOff(power.charging), None, 0, None, False, False, False)
         self.button_watch = asyncio.create_task(self._watch_buttons())
         self.limit_watch = asyncio.create_task(self._watch_limits())
         self.vrr_lock, self.vrr_ready = asyncio.Lock(), False
@@ -460,10 +463,13 @@ class Plugin:
                 raise RuntimeError("the controller did not keep the new colours")
 
     async def _apply_lights(self):
-        lights = dict(self.settings["lights"])
-        jobs = [("Joysticks", self._write_rings)] + ([("Logo", set_logo)] if lights["enabled"] else [])
         errors = []
         async with self.light_lock:
+            lights = dict(self.settings["lights"])
+            # The logo can't be read, so without colours of our own there would be no way back for it.
+            jobs = [("Joysticks", self._write_rings)] + ([("Logo", set_logo)] if lights["enabled"] else [])
+            if self.unlit:
+                lights.update(enabled=True, effect="off")
             for name, job in jobs:
                 try:
                     await asyncio.to_thread(job, lights)
@@ -755,6 +761,9 @@ class Plugin:
             await asyncio.to_thread(buttons.apply, {})
 
     async def _unload(self):
+        if self.screen_task and not self.screen_task.done():  # first: Decky does not wait long
+            self.screen.stop = True
+            await self.screen_task
         self.button_watch.cancel()
         self.limit_watch.cancel()
         await asyncio.to_thread(self.overlay.stop)
@@ -790,7 +799,7 @@ class Plugin:
             await asyncio.sleep(LIMIT_SECONDS)
             async with self.lock:
                 try:
-                    if mode := self._wanted():
+                    if (mode := self._wanted()) or self.lowest:
                         await asyncio.to_thread(self._set_limits, mode)
                 except Exception:
                     pass  # _enforce reports it
@@ -819,7 +828,8 @@ class Plugin:
         return watts, watts, fans, speed
 
     def _set_limits(self, mode):
-        wanted = tuple(w * 1000000 for w in self._plan(mode)[:2])
+        watts = (power.LOWEST, power.LOWEST) if self.lowest else self._plan(mode)[:2]
+        wanted = tuple(w * 1000000 for w in watts)
         if not power.same(power.limits(), wanted):
             power.set_limits(*wanted)
 
@@ -877,7 +887,7 @@ class Plugin:
         state["mode"] = None if state["error"] else self._wanted()
         follow = await asyncio.to_thread(systemctl, "is-active", FOLLOW_SERVICE)
         state.update(supported=True, temp=cpu_temp(), keep=self.settings["keep"],
-                     lights=self.settings["lights"], rumble=self.pad_strength if self.settings["strength"] is None else self.settings["strength"], soft=self.settings["soft"], overlay=self.settings["overlay"], vrr=await asyncio.to_thread(self._vrr),
+                     lights=self.settings["lights"], rumble=self.pad_strength if self.settings["strength"] is None else self.settings["strength"], soft=self.settings["soft"], overlay=self.settings["overlay"], screen_off=self.settings["screen_off"], vrr=await asyncio.to_thread(self._vrr),
                      limit=limit, boost=boost, charging=power.charging(), watts=await asyncio.to_thread(self.meter.watts), gpu=await asyncio.to_thread(self.gpu.read), custom=self.settings["custom"], fan=self.settings["fan"],
                      steam_tdp=await asyncio.to_thread(power.steam_tdp),
                      follow=follow.stdout.strip() == "active")
@@ -895,6 +905,108 @@ class Plugin:
             self.settings["mode"], self.settings["boot"] = mode, self._boot()
             self._save()
         return {"ok": True, "error": None}
+
+    async def set_screen_off(self, on):
+        """During a download the power button turns the screen off, instead of putting the device to sleep."""
+        if not self.supported:
+            return {"ok": False, "error": "not supported"}
+        self.settings["screen_off"] = bool(on)
+        self._save()
+        return {"ok": True, "error": None}
+
+    async def screen_off_news(self, downloading):
+        """From the panel, every few seconds during a download and when that changes."""
+        self.screen.news(bool(downloading))
+        if (self.supported and self.settings["screen_off"] and self.screen.armed() and time.monotonic() > self.screen_retry
+                and (not self.screen_task or self.screen_task.done())):
+            self.screen_task = asyncio.create_task(self._hold_button())
+
+    async def screen_off_stay(self):
+        self.screen.stay()
+
+    async def screen_off_stop(self):
+        self.dark = False
+
+    async def _hold_button(self):
+        """Has the power button for as long as Steam downloads."""
+        button = screen.PowerButton()
+        try:
+            await asyncio.to_thread(button.__enter__)
+            while self.settings["screen_off"] and self.screen.armed():
+                press = await asyncio.to_thread(button.wait, 1)
+                if press == "long":
+                    await decky.emit("screen_power", "long")
+                elif press and self.screen.low():
+                    await decky.emit("screen_power", "short")  # sleep, as always
+                elif press and not await self._screen_off(button):
+                    break
+        except Exception as e:
+            self.screen_retry = time.monotonic() + 5
+            if str(e) != self.screen_error:
+                decky.logger.warning("power button: %s", e)
+            self.screen_error = str(e)
+        finally:
+            await asyncio.to_thread(button.__exit__)
+
+    async def _screen_off(self, button):
+        """Splash screen, then screen off, with the lowest power until somebody leaves, the end of the downloads or a low battery. -> keep the button?"""
+        off, started, reason = self.screen, time.monotonic(), "lost"
+        loop = asyncio.get_running_loop()
+        self.dark = True
+        await decky.emit("screen_off_begin")
+        try:
+            before = await asyncio.to_thread(power.limits_now)
+            await asyncio.to_thread(off.start, before)
+        except Exception as e:
+            self.dark = False
+            decky.logger.error("screen off: %s", e)
+            await decky.emit("screen_off_end", "failed")
+            await decky.emit("screen_power", "short")
+            return True
+        self.unlit = True
+        lights = asyncio.create_task(self._apply_lights())
+        try:
+            async with self.lock:
+                self.lowest = True
+                try:
+                    await asyncio.to_thread(self._set_limits, None)
+                except Exception as e:
+                    decky.logger.warning("screen off, power limit: %s", e)
+            reason = await asyncio.to_thread(off.watch, button, lambda: self.dark and self.settings["screen_off"],
+                                             lambda event: asyncio.run_coroutine_threadsafe(decky.emit(event), loop))
+        except Exception as e:
+            decky.logger.error("screen off: %s", e)
+        finally:
+            async with self.lock:
+                self.lowest = False
+                try:
+                    if mode := self._wanted():
+                        await asyncio.to_thread(self._set_limits, mode)
+                    else:
+                        await asyncio.to_thread(power.set_limits, *(value for _, value in before))
+                except Exception as e:
+                    decky.logger.warning("screen on, power limit: %s", e)
+            try:
+                await asyncio.to_thread(off.end)
+            except Exception as e:
+                decky.logger.error("screen on: %s", e)
+            self.dark = False
+        decky.logger.info("download mode for %d s, ended by: %s", time.monotonic() - started, reason)
+        if reason in ("done", "battery"):  # the panel answers with sleep, so the lights have to be ready
+            await self._relight(lights)
+            await decky.emit("screen_off_end", reason)
+        else:
+            await decky.emit("screen_off_end", reason)
+            await self._relight(lights)
+        return reason in ("button", "stopped")
+
+    async def _relight(self, off):
+        """Joystick and back lights as they were, once they are done going off."""
+        self.unlit = False
+        await off
+        if await self._apply_lights():
+            await asyncio.sleep(1)
+            await self._apply_lights()
 
     async def set_vrr(self, on):
         if not self.supported or self.vrr_lock.locked():
@@ -967,7 +1079,8 @@ class Plugin:
         jobs = (("Power modes", self.ec.mode), ("Fan speeds", fans), ("Power limit", limits), ("Charge limit", lambda: f"{self.ec.charge_limit()} %"),
                 ("Joystick lights", rings), ("Logo light", logo), ("Vibration strength", motors),
                 ("Vibration device", lambda: system.need(rumble.find_pad(), "gamepad not found") and None),
-                ("Button remapping", lambda: buttons.device() and None), ("Watts in the overlay", overlay), ("VRR from 28 Hz", screen),
+                ("Button remapping", lambda: buttons.device() and None), ("Watts in the overlay", overlay),
+                ("Downloads with the screen off", lambda: system.need(screen.buttons(), "power button not found") and None), ("VRR from 28 Hz", screen),
                 ("OptiScaler download", lambda: system.need(any(system.has(p) for p in ("7z", "7zz", "7za", "bsdtar")), "no 7z program") and None),
                 ("XeSS XMX installer", lambda: system.need(system.has("runuser") and system.has("curl"), "runuser or curl missing") and None))
         return [dict(zip(("name", "ok", "note"), (title, *system.attempt(job)))) for title, job in jobs]
