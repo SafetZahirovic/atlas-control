@@ -23,6 +23,7 @@ import time
 
 import decky
 import atlas_ambient as ambient
+import atlas_away as away
 import atlas_buttons as buttons
 import atlas_feedback as feedback
 import atlas_lights as light
@@ -392,7 +393,7 @@ class Plugin:
         self.updater = Updater(decky.DECKY_USER, os.path.dirname(os.path.abspath(__file__)))
         self.update_lock, self.update_task, next_update = asyncio.Lock(), None, next_check
         self.original = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "original-lighting.bin")
-        self.settings = {"keep": False, "mode": None, "lights": dict(DEFAULT_LIGHTS), "strength": None, "soft": 0, "overlay": False, "vrr": False, "screen_off": False, "badge": True, "collections": [], "auto_update": False, "bad_update": None, "picture": dict(picture.NEUTRAL), "picture_own": None, "picture_is_own": False, "wake": False, "buttons": None,
+        self.settings = {"keep": False, "mode": None, "lights": dict(DEFAULT_LIGHTS), "strength": None, "soft": 0, "overlay": False, "vrr": False, "screen_off": False, "home_quiet": False, "home_freeze": False, "badge": True, "collections": [], "auto_update": False, "bad_update": None, "picture": dict(picture.NEUTRAL), "picture_own": None, "picture_is_own": False, "wake": False, "buttons": None,
                          "custom": {"watts": 15, "boost": 15, "speed": "balanced"}, "fan": "auto", "boot": None, "stock": None}
         self.meter, self.gpu = power.Meter(), power.Graphics()
         self.rumble_pad, self.softener, self.pad_strength = None, rumble.Softener(), 50
@@ -424,7 +425,9 @@ class Plugin:
         self.button_watch = asyncio.create_task(self._watch_buttons())
         self.limit_watch = asyncio.create_task(self._watch_limits())
         self.vrr_lock, self.vrr_ready = asyncio.Lock(), False
+        self.away_lock = asyncio.Lock()
         self.picture, self.picture_lock, self.picture_error = picture.Picture(decky.DECKY_USER), asyncio.Lock(), None
+        self.away = away.Away(decky.DECKY_USER, self.picture.display, lambda: self.settings["home_freeze"], self._enforce)
         self.colour_filter = None  # Steam's own, "" for none. The panel tells; until then the picture is left alone
         if self.supported:
             try:
@@ -445,6 +448,12 @@ class Plugin:
                 await asyncio.to_thread(self.overlay.start)
             except Exception as e:
                 decky.logger.warning("overlay: %s", e)
+        if self.supported:
+            try:
+                await asyncio.to_thread(self.away.games.recover)
+            except Exception as e:
+                decky.logger.warning("game standing still: %s", e)
+            self._follow_away()
         shake = 5
         relight, asleep = 5, self._time_asleep()  # attempts left; the gamepad can appear late
         last_error = None
@@ -943,6 +952,7 @@ class Plugin:
             await asyncio.to_thread(buttons.apply, {})
 
     async def _unload(self):
+        await self.away.stop()  # before anything else: a game must not stay frozen
         if self.screen_task and not self.screen_task.done():  # first: Decky does not wait long
             self.screen.stop = True
             await self.screen_task
@@ -980,10 +990,46 @@ class Plugin:
             return mode
         return None
 
+    def _active(self):
+        """The mode to use now: the chosen one, or Ultra quiet in the main menu if that is less."""
+        mode = self._wanted()
+        if mode and self.settings["home_quiet"] and self.away.home and self._plan(mode)[0] > power.MODES["ultra"][0]:
+            return "ultra"
+        return mode
+
+    def _follow_away(self):
+        if self.settings["home_quiet"] or self.settings["home_freeze"]:
+            self.away.start()
+
+    async def _set_away(self, name, on):
+        if not self.supported:
+            return {"ok": False, "error": "not supported"}
+        async with self.away_lock:
+            self.settings[name] = bool(on)
+            self._save()
+            if self.settings["home_quiet"] or self.settings["home_freeze"]:
+                self.away.start()
+            else:
+                await self.away.stop()
+            if name == "home_freeze" and not on:
+                self.away.games.thaw_all()
+        try:
+            await self._enforce()
+        except Exception as e:
+            decky.logger.error("%s: %s", name, e)
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "error": None}
+
+    async def set_home_quiet(self, on):
+        return await self._set_away("home_quiet", on)
+
+    async def set_home_freeze(self, on):
+        return await self._set_away("home_freeze", on)
+
     async def _enforce(self):
         """Put the chosen mode back if a restart, sleep or another program reset it."""
         async with self.lock:
-            if mode := self._wanted():
+            if mode := self._active():
                 await asyncio.to_thread(self._use, mode)
 
     async def _watch_limits(self):
@@ -992,7 +1038,7 @@ class Plugin:
             await asyncio.sleep(LIMIT_SECONDS)
             async with self.lock:
                 try:
-                    if (mode := self._wanted()) or self.lowest:
+                    if (mode := self._active()) or self.lowest:
                         await asyncio.to_thread(self._set_limits, mode)
                 except Exception:
                     pass  # _enforce reports it
@@ -1080,7 +1126,7 @@ class Plugin:
         state["mode"] = None if state["error"] else self._wanted()
         follow = await asyncio.to_thread(systemctl, "is-active", FOLLOW_SERVICE)
         state.update(supported=True, temp=cpu_temp(), keep=self.settings["keep"],
-                     lights=self.settings["lights"], lights_problem=self.ambient.problem, rumble=self.pad_strength if self.settings["strength"] is None else self.settings["strength"], soft=self.settings["soft"], overlay=self.settings["overlay"], screen_off=self.settings["screen_off"], badge=self.settings["badge"], picture={"values": self.settings["picture"], "own": self.settings["picture_own"], "is_own": self.settings["picture_is_own"], "filter": self.colour_filter, "error": self.picture_error}, vrr=await asyncio.to_thread(self._vrr), wake=await asyncio.to_thread(self._wake),
+                     lights=self.settings["lights"], lights_problem=self.ambient.problem, rumble=self.pad_strength if self.settings["strength"] is None else self.settings["strength"], soft=self.settings["soft"], overlay=self.settings["overlay"], screen_off=self.settings["screen_off"], away={"quiet": self.settings["home_quiet"], "freeze": self.settings["home_freeze"], "now": self._active() != self._wanted(), "problem": self.away.problem}, badge=self.settings["badge"], picture={"values": self.settings["picture"], "own": self.settings["picture_own"], "is_own": self.settings["picture_is_own"], "filter": self.colour_filter, "error": self.picture_error}, vrr=await asyncio.to_thread(self._vrr), wake=await asyncio.to_thread(self._wake),
                      limit=limit, boost=boost, charging=power.charging(), watts=await asyncio.to_thread(self.meter.watts), gpu=await asyncio.to_thread(self.gpu.read), custom=self.settings["custom"], fan=self.settings["fan"],
                      steam_tdp=await asyncio.to_thread(power.steam_tdp),
                      follow=follow.stdout.strip() == "active")
@@ -1090,12 +1136,14 @@ class Plugin:
         if not self.supported or mode not in MODES:
             return {"ok": False, "error": "not supported"}
         async with self.lock:
+            before = self.settings["mode"], self.settings["boot"]
+            self.settings["mode"], self.settings["boot"] = mode, self._boot()
             try:
-                await asyncio.to_thread(self._use, mode)
+                await asyncio.to_thread(self._use, self._active())
             except Exception as e:
+                self.settings["mode"], self.settings["boot"] = before
                 decky.logger.error("set_mode %s: %s", mode, e)
                 return {"ok": False, "error": str(e)}
-            self.settings["mode"], self.settings["boot"] = mode, self._boot()
             self._save()
         return {"ok": True, "error": None}
 
@@ -1173,7 +1221,7 @@ class Plugin:
             async with self.lock:
                 self.lowest = False
                 try:
-                    if mode := self._wanted():
+                    if mode := self._active():
                         await asyncio.to_thread(self._set_limits, mode)
                     else:
                         await asyncio.to_thread(power.set_limits, *(value for _, value in before))
@@ -1453,7 +1501,7 @@ class Plugin:
             self.settings["fan"] = fans
             self._save()
             try:
-                if mode := self._wanted():
+                if mode := self._active():
                     await asyncio.to_thread(self._use, mode)
             except Exception as e:
                 decky.logger.error("set_fans %s: %s", fans, e)

@@ -18,7 +18,7 @@ interface Result { ok: boolean; error: string | null; note?: string | null; }
 interface State {
   lights_problem?: string | null;
   supported: boolean; mode?: string | null; fans?: (number | null)[]; temp?: number | null;
-  limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; badge?: boolean; picture?: PictureState; wake?: { on: boolean; error: string | null }; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
+  limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; away?: { quiet: boolean; freeze: boolean; now: boolean; problem: string | null }; badge?: boolean; picture?: PictureState; wake?: { on: boolean; error: string | null }; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
 }
 const getState = callable<[], State>("get_state");
 const setMode = callable<[string], Result>("set_mode");
@@ -39,6 +39,8 @@ const checkSystem = callable<[], Check>("check_system");
 const setVrr = callable<[boolean], Result>("set_vrr");
 const setWake = callable<[boolean], Result>("set_wake");
 const setBadge = callable<[boolean], Result>("set_badge");
+const setHomeQuiet = callable<[boolean], Result>("set_home_quiet");
+const setHomeFreeze = callable<[boolean], Result>("set_home_freeze");
 const setScreenOff = callable<[boolean], Result>("set_screen_off");
 const screenOffNews = callable<[boolean], void>("screen_off_news");
 const screenOffStay = callable<[], void>("screen_off_stay");
@@ -444,6 +446,22 @@ function watchDownloads() {
     removeEventListener("screen_off_end", end);
     removeEventListener("screen_power", press);
   };
+}
+
+function MainMenu({ away, mode, refresh }: { away: NonNullable<State["away"]>; mode?: string | null; refresh: () => Promise<void> }) {
+  return (
+    <PanelSection title="In the main menu">
+      <PanelSectionRow>
+        <ToggleField label="Ultra quiet" checked={away.quiet} onChange={async (v) => { fail("Main menu", await setHomeQuiet(v)); await refresh(); }}
+          description={mode ? "12 W while you are in Steam's menus, also with a game in the background. Your own mode is back as soon as you return to the game." : "Choose a power mode first. It is used in your games."} />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <ToggleField label="Freeze the game" checked={away.freeze} onChange={async (v) => { fail("Main menu", await setHomeFreeze(v)); await refresh(); }}
+          description="The game stands still while you are in Steam's menus and goes on when you return. Not for online games: they lose the connection." />
+      </PanelSectionRow>
+      {(away.quiet || away.freeze) && away.problem && <PanelSectionRow><Field label="Not working now" description={away.problem} /></PanelSectionRow>}
+    </PanelSection>
+  );
 }
 
 function Downloads({ on, refresh }: { on: boolean; refresh: () => Promise<void> }) {
@@ -1098,7 +1116,7 @@ function Content() {
       {tab === "power" && <>
       <PanelSection title="Power mode">
         <PanelSectionRow>
-          <Steps rest label="Mode" selectedOption={state.mode} rgOptions={modes} disabled={!!state.error || !!state.follow} onChange={(o) => choose(o.data)} />
+          <Steps rest label="Mode" description={state.away?.now ? "Ultra quiet now, in the main menu. This mode is for your games." : undefined} selectedOption={state.mode} rgOptions={modes} disabled={!!state.error || !!state.follow} onChange={(o) => choose(o.data)} />
         </PanelSectionRow>
         {mode === "custom" && state.custom && <Custom saved={state.custom} disabled={!!state.error || !!state.follow} onSaved={refresh} />}
         {state.fan && <Fans saved={state.fan} disabled={!!state.error || !!state.follow} />}
@@ -1129,6 +1147,7 @@ function Content() {
         )}
         {state.error && <PanelSectionRow><Field label="Controller error" description={state.error} /></PanelSectionRow>}
       </PanelSection>
+      {state.away && <MainMenu away={state.away} mode={state.mode} refresh={refresh} />}
       {state.charge != null && <Battery limit={state.charge} />}
       <Downloads on={!!state.screen_off} refresh={refresh} />
       <PanelSection>

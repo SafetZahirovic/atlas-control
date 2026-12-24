@@ -18,6 +18,8 @@ Everything is in Steam's quick access menu, in five tabs. Switch between them wi
 - **Custom mode:** a steady limit (P1) of 8-40 W, short bursts (P2) up to 65 W, and low, balanced or high processor speed
 - **Fans:** Automatic, Quiet, Balance or Turbo, used in every power mode
 - **Keep this mode:** uses the same mode again after a restart
+- **Ultra quiet in the main menu**, off by default: 12 W while you are in Steam's menus, also with a game in the background. Your own mode is back as soon as you return to the game
+- **Freeze the game in the main menu**, off by default: the game stands still until you return. Not for online games, as they lose the connection
 - **Battery charge limit:** stops charging at 60-95 %, or no limit
 - **Picture:** brightness, contrast, vibrancy and warmth for the whole screen, with presets. Costs some frame rate while it is used (about 14 % in our test). Not for HDR games, and not together with Steam's own Color Filter
 - **VRR from 28 Hz** instead of 48 Hz on the built-in screen, for smoother games between 28 and 48 FPS (Bazzite only)
@@ -87,6 +89,7 @@ Download mode, before the screen goes dark and when you press the power button a
 | Power, fans, charge limit, lights, vibration | Works | Expected | Expected |
 | Button remapping | Works | Needs InputPlumber to handle the Atlas 8 | Needs InputPlumber to handle the Atlas 8 |
 | Watts in the overlay | Works | Expected | Expected |
+| Ultra quiet and frozen games in the main menu | New, needs testers | Not tried yet | Not tried yet |
 | VRR from 28 Hz | New, needs testers | Not available | Not available |
 | Picture | New, needs testers | Not tried yet | Not tried yet |
 | Wake with a Bluetooth controller | New, needs testers | Not tried yet | Not tried yet |

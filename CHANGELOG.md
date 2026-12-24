@@ -2,6 +2,11 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.29.0
+
+- New in Power: **Ultra quiet** in the main menu. 12 W while you are in Steam's menus, also with a game in the background. Your own mode is back as soon as you return to the game. Off by default.
+- New in Power: **Freeze the game** while you are in the main menu. It goes on when you return. Not for online games, as they lose the connection. Off by default.
+
 ## 0.28.7
 
 - Watts in the overlay: on level 3 and 4 the numbers are in line again, no longer cut off or on top of others. The graphics temperature is gone there, as it always said 0.
