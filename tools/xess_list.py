@@ -19,7 +19,7 @@ import urllib.request
 API = os.environ.get("PCGW_API", "https://www.pcgamingwiki.com/w/api.php")
 CONTACT = os.environ.get("PCGW_CONTACT", "")  # they ask for one
 PAUSE = float(os.environ.get("PCGW_PAUSE", 3))  # seconds between requests. They allow 60 a minute
-PAGE, PAGES, FEWEST = 500, 20, 100
+PAGE, PAGES, TITLES, FEWEST = 500, 20, 50, 100
 CREDITS = "Includes data from PCGamingWiki (https://www.pcgamingwiki.com), Creative Commons Attribution Non-Commercial Share Alike"
 
 
@@ -54,21 +54,43 @@ class Wiki:
             raise SystemExit(f"PCGamingWiki did not accept the login: {result}")
 
     def games(self):
-        """-> {appid: name} of the games on Steam whose upscaling includes XeSS"""
-        found = {}
+        """-> {appid: name} of the games on Steam that support XeSS themselves"""
+        pages = {}  # number: (name, appids)
         for number in range(PAGES):
             rows = self.ask(action="cargoquery", tables="Game,Video", join_on="Game._pageID=Video._pageID",
-                            fields="Game._pageName=Page,Game.Steam_AppID=Steam,Video.Upscaling=Upscaling",
+                            fields="Game._pageID=ID,Game._pageName=Page,Game.Steam_AppID=Steam,Video.Upscaling=Upscaling",
                             where='Video.Upscaling HOLDS LIKE "%XeSS%"', order_by="Game._pageID", limit=PAGE, offset=number * PAGE)["cargoquery"]
             for row in rows:
                 game = row["title"]
                 if any(re.match(r"\s*(intel )?xess", kind, re.I) for kind in (game.get("Upscaling") or "").split(",")):
-                    for appid in re.findall(r"\d+", game.get("Steam") or ""):
-                        if re.fullmatch(r"[1-9]\d{0,9}", appid):
-                            found.setdefault(appid, game["Page"])
+                    appids = [a for a in re.findall(r"\d+", game.get("Steam") or "") if re.fullmatch(r"[1-9]\d{0,9}", a)]
+                    if appids:
+                        pages[str(game["ID"])] = game["Page"], appids
             if len(rows) < PAGE:
-                return found
-        raise SystemExit("more pages than expected")
+                break
+        else:
+            raise SystemExit("more pages than expected")
+        real = self.built_in(list(pages))
+        print("Only through mods, or unclear:", ", ".join(sorted(name for number, (name, _) in pages.items() if number not in real)) or "none")
+        return {appid: name for number, (name, appids) in pages.items() if number in real for appid in appids}
+
+    def built_in(self, numbers):
+        """The database does not tell games with XeSS from games that get it from a mod ("hackable"). Their pages do."""
+        real = set()
+        for start in range(0, len(numbers), TITLES):
+            more = {}
+            for _ in range(TITLES):  # a big answer comes in parts
+                answer = self.ask(action="query", prop="revisions", rvprop="content", rvslots="main", formatversion=2,
+                                  pageids="|".join(numbers[start:start + TITLES]), **more)
+                for page in answer["query"]["pages"]:
+                    for revision in page.get("revisions", []):
+                        state = re.search(r"^\s*\|\s*upscaling\s*=\s*([a-z ]*)", revision["slots"]["main"]["content"], re.M | re.I)
+                        if state and state[1].strip().lower() in ("true", "limited", "always on"):
+                            real.add(str(page["pageid"]))
+                more = answer.get("continue")
+                if not more:
+                    break
+        return real
 
 
 def merge(theirs, own):
@@ -85,13 +107,15 @@ def main():
     wiki = Wiki()
     wiki.login(os.environ["PCGW_USER"], os.environ["PCGW_PASSWORD"])
     theirs = wiki.games()
-    if len(theirs) < FEWEST:
-        raise SystemExit(f"only {len(theirs)} games, that can't be right")
+    count = len(set(theirs.values()))
+    if count < FEWEST:
+        raise SystemExit(f"only {count} games, that can't be right")
     games = merge(theirs, own)
     old = before["games"]
     if len(games) < len(old) * .8:
         raise SystemExit(f"{len(games)} games instead of {len(old)}, that can't be right")
-    print(f"{len(theirs)} from PCGamingWiki, {len(games)} in all, {len(games.keys() - old.keys())} new, {len(old.keys() - games.keys())} gone")
+    print(f"{count} games from PCGamingWiki, {len(set(games.values()))} in all. Steam numbers with DLC and editions: {len(games)}, "
+          f"{len(games.keys() - old.keys())} new, {len(old.keys() - games.keys())} gone")
     if games == old:
         return
     with open("xess-games.json", "w") as f:
