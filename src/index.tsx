@@ -7,7 +7,7 @@ import { addBadge, refreshBadge } from "./badge";
 import { CollectionSwitch, watchCollection } from "./collection";
 import { Feedback } from "./feedback";
 import { Picture, PictureState, watchColourFilter } from "./picture";
-import { Updates, watchUpdates } from "./update";
+import { Updates, useMenuOpen, watchUpdates } from "./update";
 import { switchOverrides } from "./launch";
 import { Overview, Splash } from "./splash";
 
@@ -1048,6 +1048,7 @@ function Fans({ saved, disabled }: { saved: string; disabled: boolean }) {
 }
 
 function Content() {
+  useMenuOpen();
   const [tab, setTab] = useState(lastTab);
   const [state, setState] = useState<State | null>(null);
   const [removed, setRemoved] = useState(false);
@@ -1150,7 +1151,6 @@ function Content() {
       </PanelSection>
       <SystemCheck />
       <Feedback Press={Press} />
-      <Updates Press={Press} fail={fail} />
       </>}
       {tab === "screen" && <>
         {state.picture && <Picture state={state.picture} Press={Press} Steps={Steps} fail={fail} />}
@@ -1169,6 +1169,7 @@ function Content() {
         </PanelSection>
       </>}
       {tab === "system" && <>
+        <Updates Press={Press} fail={fail} />
         {state.wake && (
           <PanelSection title="Sleep">
             <PanelSectionRow>

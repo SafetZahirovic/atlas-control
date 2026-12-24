@@ -2,6 +2,11 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.28.4
+
+- *Updates* moved to the System tab.
+- Automatic updates now wait until the menu is closed on every tab. Before, that only worked on the first one.
+
 ## 0.28.3
 
 - The light effect "Follows the screen" is now called "Ambilight".

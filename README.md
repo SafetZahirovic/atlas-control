@@ -119,7 +119,7 @@ Copy the zip to the device, then:
 sudo unzip -o atlas-control-VERSION.zip -d ~/homebrew/plugins/ && sudo systemctl restart plugin_loader
 ```
 
-From 0.24.2 on, later versions can be installed in the plugin itself: *Updates* at the bottom of the first tab. It looks for a new version on GitHub once a day.
+From 0.24.2 on, later versions can be installed in the plugin itself: *Updates* in the *System* tab. It looks for a new version on GitHub once a day.
 
 Only use one program at a time for power limits, fans and lights. Turn those off in SimpleDeckyTDP, PowerControl, HueSync and similar plugins.
 

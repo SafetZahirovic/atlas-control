@@ -25,15 +25,22 @@ export function watchUpdates() {
   return () => { window.clearInterval(timer); removeEventListener("plugin_update", news); };
 }
 
+/** For the whole panel, whichever tab is open. */
+export function useMenuOpen() {
+  const visible = useQuickAccessVisible();
+  useEffect(() => {
+    looking = visible;
+    return () => { looking = false; };
+  }, [visible]);
+}
+
 export function Updates({ Press, fail }: { Press: FC<any>; fail: (title: string, result: Result) => void }) {
   const [update, setUpdate] = useState<Update | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const visible = useQuickAccessVisible();
   const refresh = async (look = false) => { try { setUpdate(await getUpdate(look)); } catch (e) { problem("update", e); } };
   useEffect(() => {
-    looking = visible;
     if (visible) refresh();
-    return () => { looking = false; };
   }, [visible]);
   if (!update) return null;
   const check = async () => { setBusy("Checking"); await refresh(true); setBusy(null); };
