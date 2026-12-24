@@ -1150,7 +1150,6 @@ function Content() {
         </Accordion>
       </PanelSection>
       <SystemCheck />
-      <Feedback Press={Press} />
       </>}
       {tab === "screen" && <>
         {state.picture && <Picture state={state.picture} Press={Press} Steps={Steps} fail={fail} />}
@@ -1180,6 +1179,7 @@ function Content() {
           </PanelSection>
         )}
         <XessPanel />
+        <Feedback Press={Press} />
       </>}
     </Focusable>
   );

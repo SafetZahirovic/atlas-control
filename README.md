@@ -95,7 +95,7 @@ Download mode, before the screen goes dark and when you press the power button a
 
 "Expected" means that the parts it needs should be there, not that somebody tried it. Features that can't work on your system say why.
 
-**Please help testing:** tell what works and what doesn't with *Send feedback* at the bottom of the first tab.
+**Please help testing:** tell what works and what doesn't with *Send feedback* at the bottom of the *System* tab.
 
 ### Something doesn't work?
 

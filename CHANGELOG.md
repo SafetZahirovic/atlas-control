@@ -2,6 +2,10 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.28.5
+
+- *Send feedback* moved to the System tab.
+
 ## 0.28.4
 
 - *Updates* moved to the System tab.
