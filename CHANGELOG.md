@@ -2,6 +2,10 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.28.3
+
+- The light effect "Follows the screen" is now called "Ambilight".
+
 ## 0.28.2
 
 - New light effects for the joystick rings: flash, colour cycle, wave, rainbow, two colours, chase, heartbeat and fire. The logo on the back joins in where its light can.

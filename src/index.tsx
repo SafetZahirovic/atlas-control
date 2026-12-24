@@ -203,7 +203,7 @@ const EFFECTS: { data: string; label: string; about?: string }[] = [
   { data: "chase", label: "Chase", about: "One light runs around each ring." },
   { data: "heartbeat", label: "Heartbeat", about: "Two quick beats and a pause." },
   { data: "fire", label: "Fire", about: "Flickers like flames." },
-  { data: "screen", label: "Follows the screen", about: "Each of the four lights in a ring shows the colours of its own part of the screen. The left ring has the left half. Uses a little more power than the other effects." },
+  { data: "screen", label: "Ambilight", about: "The rings follow the screen. Each of the four lights in a ring shows the colours of its own part of the screen. The left ring has the left half. Uses a little more power than the other effects." },
   { data: "off", label: "Lights off" },
 ];
 const COLOURFUL = ["cycle", "wave", "rainbow", "fire", "screen"]; // these bring their own colours

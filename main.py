@@ -1339,7 +1339,7 @@ class Plugin:
             system.need(self.overlay.meters(), "power meters not found")
 
         jobs = (("Power modes", self.ec.mode), ("Fan speeds", fans), ("Power limit", limits), ("Charge limit", lambda: f"{self.ec.charge_limit()} %"),
-                ("Joystick lights", rings), ("Logo light", logo), ("Lights that follow the screen", lambda: ambient.possible() and None), ("Vibration strength", motors),
+                ("Joystick lights", rings), ("Logo light", logo), ("Ambilight", lambda: ambient.possible() and None), ("Vibration strength", motors),
                 ("Vibration device", lambda: system.need(rumble.find_pad(), "gamepad not found") and None),
                 ("Button remapping", lambda: buttons.device() and None), ("Watts in the overlay", overlay),
                 ("Downloads with the screen off", lambda: system.need(screen.buttons(), "power button not found") and None), ("VRR from 28 Hz", refresh), ("Picture", lambda: self.picture.possible() and None), ("Wake with a controller", lambda: self.wake.possible() and None),

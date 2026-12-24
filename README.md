@@ -38,7 +38,7 @@ Download mode, before the screen goes dark and when you press the power button a
 <img src="images/features/lights.jpg" width="240" alt="Lights tab with effect, colours and brightness">
 
 - Effects: solid, breathing, flash, colour cycle, wave, rainbow, two colours, chase, heartbeat and fire, or all lights off. The controller plays them by itself. The logo on the back joins in where its light can, and otherwise stays steady
-- Follows the screen: each of the eight lights takes the colours of its own part of the screen, with the left half on the left ring and the right half on the right one. The plugin reads a few hundred pixels 12 times a second and stores none of them. It pauses while another program records or streams the screen
+- Ambilight: the rings follow the screen. Each of the eight lights takes the colours of its own part of the screen, with the left half on the left ring and the right half on the right one. The plugin reads a few hundred pixels 12 times a second and stores none of them. It pauses while another program records or streams the screen
 - Own colour and brightness for the joystick rings and the logo on the back
 - A different colour for each ring
 - Turn custom lighting off to get the original joystick lighting back

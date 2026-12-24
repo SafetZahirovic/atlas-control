@@ -51,7 +51,7 @@ class Ambient:
             if self.stopping:
                 return
             if problem != self.problem:
-                decky.logger.warning("lights that follow the screen: %s", problem)
+                decky.logger.warning("ambilight: %s", problem)
             self.problem = problem
             for _ in range(RETRY_SECONDS * 5):
                 if self.stopping:
