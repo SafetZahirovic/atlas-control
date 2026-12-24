@@ -2,6 +2,11 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.36.0
+
+- New: **own settings for a game**. Start the game, open the panel and turn on "Own settings for ..." at the top. What you then change in power mode, fans, CPU boost, picture and buttons only counts for that game. Everything else follows your normal settings, and those are back when you close the game. Turning the switch off keeps the game's settings for later. New and needs testers.
+- The fan curve itself is shared by all games. With a TV or monitor connected, the power mode chosen under Docked goes before the game's own. If Steam also has a power limit (TDP) saved for the game, turn that off, so only one of them sets the limit.
+
 ## 0.35.1
 
 - Crackling sound after sleep: the Atlas can wake up with a clock that is an hour ahead. Linux then slows the clock down for hours, and the sound skips. The plugin now sets the clock right at once, as soon as there is internet. The clock jumps back when that happens, so an online game that is still open could disconnect. You can turn it off in System, under Sleep. We don't know yet if this also helps when the sound is completely gone.

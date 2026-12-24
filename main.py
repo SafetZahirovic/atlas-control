@@ -32,6 +32,7 @@ import atlas_feedback as feedback
 import atlas_lights as light
 import atlas_picture as picture
 import atlas_power as power
+import atlas_profile as profile
 import atlas_report as report
 import atlas_rumble as rumble
 import atlas_screen as screen
@@ -58,6 +59,7 @@ FANS = (4, 8)
 FOLLOW_SERVICE = "atlas-ec-follow.service"
 RECHECK_SECONDS = 10
 LIMIT_SECONDS = 1
+GAME_SECONDS = 3  # between looking which game is running
 UNLOAD_SECONDS = 4
 BUTTON_SECONDS = 3
 TRIAL_SECONDS = 15  # new buttons go back by themselves after this
@@ -387,6 +389,8 @@ def systemctl(*args):
 
 
 class Plugin:
+    game = game_watch = None  # the running game, as far as profiles are concerned
+
     async def _main(self):
         self.ec = PowerController()
         self.lock = asyncio.Lock()
@@ -409,7 +413,7 @@ class Plugin:
         self.updater = Updater(decky.DECKY_USER, os.path.dirname(os.path.abspath(__file__)))
         self.update_lock, self.update_task, next_update = asyncio.Lock(), None, next_check
         self.original = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "original-lighting.bin")
-        self.settings = {"keep": False, "mode": None, "lights": dict(DEFAULT_LIGHTS), "strength": None, "soft": 0, "overlay": False, "vrr": False, "screen_off": False, "home_quiet": False, "cpu_boost": "on", "dock": dict(DEFAULT_DOCK), "home_freeze": False, "badge": True, "collections": [], "auto_update": False, "bad_update": None, "picture": dict(picture.NEUTRAL), "picture_own": None, "picture_is_own": False, "wake": False, "clock": True, "buttons": None,
+        self.settings = {"keep": False, "mode": None, "lights": dict(DEFAULT_LIGHTS), "strength": None, "soft": 0, "overlay": False, "vrr": False, "screen_off": False, "home_quiet": False, "cpu_boost": "on", "dock": dict(DEFAULT_DOCK), "home_freeze": False, "badge": True, "collections": [], "auto_update": False, "bad_update": None, "picture": dict(picture.NEUTRAL), "picture_own": None, "picture_is_own": False, "wake": False, "clock": True, "buttons": None, "profiles": {}, "before": None, "boost_left": False,
                          "custom": {"watts": 15, "boost": 15, "speed": "balanced"}, "fan": "auto", "curve": list(curve.DEFAULT), "boot": None, "stock": None}
         self.meter, self.gpu, self.boost_error = power.Meter(), power.Graphics(), None
         self.rumble_pad, self.softener, self.pad_strength = None, rumble.Softener(), 50
@@ -448,10 +452,12 @@ class Plugin:
                 self.settings["cpu_boost"] = "on"
             if self.settings["soft"] not in rumble.BURSTS:
                 self.settings["soft"] = 0
+            self.settings["profiles"] = profile.clean(self.settings["profiles"], MODES, FAN_CHOICES, self._clean_custom)
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass
         self.screen, self.screen_task, self.screen_retry, self.screen_error, self.dark, self.lowest, self.unlit = (
             screen.ScreenOff(power.charging), None, 0, None, False, False, False)
+        self.profile_lock, self.buttons_due = asyncio.Lock(), False
         self.button_watch = asyncio.create_task(self._watch_buttons())
         self.limit_watch = asyncio.create_task(self._watch_limits())
         self.curve = curve.Curve(decky.DECKY_PLUGIN_SETTINGS_DIR, self._curve_points, cpu_temp, self._fan_speeds,
@@ -493,7 +499,12 @@ class Plugin:
             self._follow_away()
             if self._dock_wanted():
                 self.dock.start()
+            try:
+                await self._look_for_game()  # before anything is applied: the plugin may have been restarted during a game
+            except Exception as e:
+                decky.logger.warning("settings of a game: %s", e)
             self.curve.start()  # only now: it needs to know whether the main menu is shown
+            self.game_watch = asyncio.create_task(self._watch_game())
         shake = 5
         relight, asleep = 5, self._time_asleep()  # attempts left; the gamepad can appear late
         last_error = None
@@ -725,8 +736,10 @@ class Plugin:
     async def _watch_buttons(self):
         """Bazzite's overlay (OpenGamepadUI) loads its own buttons when it starts and whenever a game opens or closes."""
         path, full = None, 0
+        if self.supported and not self._now("buttons"):
+            await self._fit_buttons()  # left by a game's own settings, if the plugin was stopped during the game
         while True:
-            if self.supported and self.settings["buttons"] and not self.button_trial:
+            if self.supported and self._now("buttons") and not self.button_trial:
                 try:
                     path = path or await asyncio.to_thread(buttons.device)
                     same = await asyncio.to_thread(buttons.loaded_name, path) == buttons.NAME
@@ -740,11 +753,12 @@ class Plugin:
     async def _keep_buttons(self):
         """Put the chosen buttons back when something else replaced them."""
         async with self.button_lock:
-            if self.button_trial or not self.settings["buttons"]:
+            wanted = self._now("buttons")
+            if self.button_trial or not wanted:
                 return
             try:
                 name, loaded = await asyncio.to_thread(buttons.read)
-                if name == buttons.NAME and loaded == self.settings["buttons"]:
+                if name == buttons.NAME and loaded == wanted:
                     await asyncio.to_thread(buttons.resume, loaded)
                 elif re.search("mouse", name, re.I):
                     pass  # mouse mode, chosen by the user; the buttons come back when it ends
@@ -756,13 +770,28 @@ class Plugin:
                     self.takeovers.append(now)
                     if name not in ("Default", buttons.NAME) and await asyncio.to_thread(buttons.old_service):
                         await asyncio.to_thread(systemctl, "disable", "--now", buttons.OLD_SERVICE)
-                    await asyncio.to_thread(buttons.apply, self.settings["buttons"])
+                    await asyncio.to_thread(buttons.apply, wanted)
                     decky.logger.info('buttons restored (was "%s")', name)
                 self.button_error = None
             except Exception as e:
                 if str(e) != self.button_error:
                     decky.logger.warning("buttons: %s", e)
                 self.button_error = str(e)
+
+    async def _fit_buttons(self):
+        """The wanted buttons may have changed with the game."""
+        self.buttons_due = bool(self.button_trial)  # then once the trial is over
+        if self.buttons_due:
+            return
+        if self._now("buttons"):
+            self.takeovers = []
+            return await self._keep_buttons()
+        async with self.button_lock:
+            try:
+                if await asyncio.to_thread(lambda: buttons.loaded_name(buttons.device())) == buttons.NAME:
+                    await asyncio.to_thread(buttons.apply, {})
+            except Exception as e:
+                decky.logger.info("buttons: %s", e)
 
     async def get_buttons(self):
         trial = self.button_trial
@@ -771,8 +800,8 @@ class Plugin:
             return {**result, "error": "not supported"}
         if trial:
             return {**result, "map": trial["map"], "left": max(0, round(trial["until"] - time.monotonic()))}
-        if self.settings["buttons"] is not None:
-            return {**result, "map": self.settings["buttons"]}
+        if self._now("buttons") is not None:
+            return {**result, "map": self._now("buttons")}
         try:
             result["map"] = (await asyncio.to_thread(buttons.read))[1]
         except Exception as e:
@@ -789,7 +818,7 @@ class Plugin:
             try:
                 mapping = buttons.clean(mapping)
                 if fresh:
-                    trial = {"before": await asyncio.to_thread(buttons.snapshot), "old": await asyncio.to_thread(buttons.old_service)}
+                    trial = {"game": self.game if self._own() is not None else None, "before": await asyncio.to_thread(buttons.snapshot), "old": await asyncio.to_thread(buttons.old_service)}
                     if trial["old"]:
                         await asyncio.to_thread(systemctl, "stop", buttons.OLD_SERVICE)
                 self.button_trial = trial
@@ -822,6 +851,8 @@ class Plugin:
             self.button_error = str(e)
         if trial["old"]:
             await asyncio.to_thread(systemctl, "start", buttons.OLD_SERVICE)
+        if self.buttons_due:
+            self.button_task = asyncio.create_task(self._fit_buttons())  # it needs the lock that is held here
 
     async def finish_buttons(self, keep):
         async with self.button_lock:
@@ -833,8 +864,11 @@ class Plugin:
                 return {"ok": True, "error": None}
             trial["task"].cancel()
             self.button_trial = None
-            self.settings["buttons"], self.button_error = trial["map"], None
+            theirs = self.settings["profiles"].get(str(trial["game"])) if trial["game"] else None
+            (theirs["own"] if theirs else self.settings)["buttons"], self.button_error = trial["map"], None
             self._save()
+            if self.buttons_due:  # another game by now
+                self.button_task = asyncio.create_task(self._fit_buttons())
             if trial["old"]:  # from now on the plugin does this
                 try:
                     await asyncio.to_thread(systemctl, "disable", buttons.OLD_SERVICE)
@@ -1004,7 +1038,7 @@ class Plugin:
                 await asyncio.to_thread(vrr.turn_off)
         except Exception as e:
             decky.logger.warning("overlay or vrr: %s", e)
-        if self.supported and self.settings["buttons"]:
+        if self.supported and (self.settings["buttons"] or self.settings["profiles"]):
             await asyncio.to_thread(buttons.apply, {})
 
     @staticmethod
@@ -1037,9 +1071,12 @@ class Plugin:
         async def back():
             async with self.button_lock:
                 await self._undo_buttons()
-                if self.supported and self.settings["buttons"]:
-                    await asyncio.to_thread(buttons.pause, self.settings["buttons"])
+                if self.supported and mapping:
+                    await asyncio.to_thread(buttons.pause, mapping)
 
+        mapping, boosting, own = self._now("buttons"), self._now("cpu_boost"), self._own()
+        if self.game_watch:
+            self.game_watch.cancel()
         self.ambient.closed = True
         await step("the game", self.away.stop())  # before anything else: a game must not stay frozen
         await step("Ambilight", self.ambient.stop(), 2)
@@ -1051,7 +1088,10 @@ class Plugin:
                 task.cancel()
         # Without the plugin there is no way to change these back
         await step("the picture", self._show_picture(dict(picture.NEUTRAL)))
-        if self.supported and self.settings["cpu_boost"] != "on":
+        if own:
+            self.game = None
+            await step("the normal power mode", self._enforce())
+        if self.supported and boosting != "on":
             await step("CPU boost", asyncio.to_thread(power.set_boost, "on"), 1.5)
         await step("the buttons", back())
         await step("the sleep watch", self.nap.stop())
@@ -1068,8 +1108,95 @@ class Plugin:
         self.ec.close()
         decky.logger.info("stopped in %.1f s", seconds() - end + UNLOAD_SECONDS)
 
+    def _own(self):
+        """-> what is different for the running game, or None if it has no settings of its own"""
+        found = self.settings["profiles"].get(str(self.game)) if self.game else None
+        return found["own"] if found and found["on"] else None
+
+    def _now(self, name):
+        """A setting as it is used now: the game's own, or the normal one"""
+        own = self._own()
+        return own[name] if own is not None and name in own else self.settings[name]
+
+    def _put(self, **values):
+        """What is changed while a game has its own settings is only for that game."""
+        own = self._own()
+        (self.settings if own is None else own).update(values)
+
+    async def _change(self, change):
+        """change() makes other settings count: another game, or its own settings turned on or off. -> what went wrong, or None"""
+        wrong = None
+        async with self.lock:
+            fan = self._now("fan")
+            change()
+            self._save()
+            if self._now("fan") != fan:
+                self.curve.again()
+            try:
+                await asyncio.to_thread(self._keep_boost)  # first: the processor speed depends on it
+                if mode := self._active():
+                    await asyncio.to_thread(self._use, mode)
+                else:
+                    await asyncio.to_thread(self._go_back)
+            except Exception as e:
+                decky.logger.warning("settings of a game: %s", e)
+                wrong = str(e) or type(e).__name__
+        await self.curve.follow()
+        await self._show_picture()
+        await self._fit_buttons()
+        return wrong
+
+    async def _look_for_game(self):
+        if not self.settings["profiles"] and not self.game:
+            return
+        async with self.profile_lock:
+            game = profile.newest(await asyncio.to_thread(self.away.games.running))
+            if game == self.game:
+                return
+            before, new = self._own() is not None, self.settings["profiles"].get(str(game), {"on": False})["on"]
+            if before or new:
+                decky.logger.info("settings: %s", f"those of game {game}" if new else "the normal ones")
+                await self._change(lambda: setattr(self, "game", game))
+            else:
+                self.game = game
+
+    async def _watch_game(self):
+        said = None
+        while True:
+            try:
+                await self._look_for_game()
+                said = None
+            except Exception as e:
+                if str(e) != said:
+                    decky.logger.warning("settings of a game: %s", e)
+                said = str(e)
+            await asyncio.sleep(GAME_SECONDS)
+
+    async def set_profile(self, app, on, reset=False):
+        """Own settings for the running game. They are kept when turned off; reset forgets them."""
+        if not self.supported:
+            return {"ok": False, "error": "not supported"}
+        async with self.profile_lock:
+            if int(app) not in (await asyncio.to_thread(self.away.games.running)).values():
+                return {"ok": False, "error": "the plugin does not see this game running"}
+
+            def change():
+                self.game = int(app)
+                old = self.settings["profiles"].get(str(app), {"own": {}})
+                self.settings["profiles"][str(app)] = {"on": bool(on), "own": {} if reset else old["own"]}
+                if not on and (reset or not old["own"]):
+                    del self.settings["profiles"][str(app)]
+
+            wrong = await self._change(change)
+        return {"ok": not wrong, "error": wrong}
+
     def _wanted(self):
-        """The mode in use: chosen since the last start, or kept over it."""
+        """The mode in use: the game's own, or the normal one."""
+        own = self._own()
+        return own["mode"] if self.supported and own and "mode" in own else self._normal()
+
+    def _normal(self):
+        """The mode for everything else: chosen since the last start, or kept over it."""
         mode = self.settings["mode"]
         if self.supported and mode in MODES and (self.settings["keep"] or self.settings["boot"] == self._boot()):
             return mode
@@ -1088,10 +1215,12 @@ class Plugin:
         return mode
 
     def _curve_points(self):
-        return self.settings["curve"] if self.supported and self.settings["fan"] == "curve" and self._active() else None
+        return self.settings["curve"] if self.supported and self._now("fan") == "curve" and self._active() else None
 
     def _no_curve(self):
-        self.settings["fan"] = "auto"
+        for values in (self.settings, *(p["own"] for p in self.settings["profiles"].values())):
+            if values.get("fan") == "curve":
+                values["fan"] = "auto"
         self._save()
 
     async def _fan_speeds(self):
@@ -1181,18 +1310,40 @@ class Plugin:
                 await asyncio.to_thread(self._use, mode)
             else:
                 await asyncio.to_thread(self._keep_boost)
+                await asyncio.to_thread(self._go_back)
+
+    def _go_back(self):
+        """A game had its own power mode, and normally none is chosen: as it was before the game."""
+        before = self.settings["before"]
+        if not before:
+            return
+        if before["boot"] == self._boot():
+            power.set_speed(before["speed"], self._now("cpu_boost") != "off")
+            if self.ec.mode() != before["fans"]:
+                self.ec.set_mode(before["fans"])
+            power.set_limits(*before["limits"])
+        self.settings["before"] = None
+        self._save()
 
     def _keep_boost(self):
-        choice = self.settings["cpu_boost"]
-        if not self.supported or choice == "on":
+        choice = self._now("cpu_boost")
+        if not self.supported or choice == "on" and not self.settings["boost_left"]:
             return
         try:
             power.set_boost(choice)
             self.boost_error = None
+            self._note_boost()
         except (OSError, ValueError, RuntimeError) as e:  # not a reason to refuse the power mode
             if str(e) != self.boost_error:
                 decky.logger.warning("CPU boost: %s", e)
             self.boost_error = str(e)
+
+    def _note_boost(self):
+        """Normally boost is left alone when it is on. So remember that a game changed it, also if the plugin is stopped."""
+        left = self.settings["cpu_boost"] == "on" and self._now("cpu_boost") != "on"
+        if left != self.settings["boost_left"]:
+            self.settings["boost_left"] = left
+            self._save()
 
     async def set_cpu_boost(self, choice):
         if not self.supported or choice not in power.BOOSTS:
@@ -1204,7 +1355,9 @@ class Plugin:
                 decky.logger.error("set_cpu_boost: %s", e)
                 await asyncio.to_thread(self._keep_boost)  # back to the one before
                 return {"ok": False, "error": str(e)}
-            self.settings["cpu_boost"], self.boost_error = choice, None
+            self._put(cpu_boost=choice)
+            self.boost_error = None
+            self._note_boost()
             self._save()
         return {"ok": True, "error": None}
 
@@ -1234,9 +1387,9 @@ class Plugin:
 
     def _plan(self, mode):
         """-> (P1, P2, fans, processor speed)"""
-        fans = power.fans(mode, self.settings["fan"])
+        fans = power.fans(mode, self._now("fan"))
         if mode == "custom":
-            c = self.settings["custom"]
+            c = self._now("custom")
             return c["watts"], c["boost"], fans, c["speed"]
         battery, charger, speed = power.MODES[mode]
         watts = charger if power.charging() else battery
@@ -1255,7 +1408,12 @@ class Plugin:
             # The firmware sets its own limits again at every start; this is what an uninstall goes back to.
             self.settings["stock"] = {"boot": self._boot(), "limits": list(power.limits())}
             self._save()
-        power.set_speed(speed, self.settings["cpu_boost"] != "off")
+        before = self.settings["before"]
+        if self._own() is not None and not self._normal() and not (before and before["boot"] == self._boot()):
+            now = next((level for level in ("low", "high") if power.speed_ok(level, False)), "balanced")
+            self.settings["before"] = {"boot": self._boot(), "fans": self.ec.mode(), "limits": list(power.limits()), "speed": now}
+            self._save()
+        power.set_speed(speed, self._now("cpu_boost") != "off")
         self._keep_boost()
         if self.ec.mode() != fans:
             self.ec.set_mode(fans)
@@ -1303,8 +1461,8 @@ class Plugin:
         state["mode"] = None if state["error"] else self._wanted()
         follow = await asyncio.to_thread(systemctl, "is-active", FOLLOW_SERVICE)
         state.update(dock={**self.settings["dock"], "docked": self.dock.docked, "last": self.dock.last, "error": self._dock_problem(), "game": await asyncio.to_thread(self.dock.playing) if self.settings["dock"]["games"] else None}, supported=True, temp=cpu_temp(), keep=self.settings["keep"],
-                     lights=self.settings["lights"], lights_problem=self.ambient.problem, rumble=self.pad_strength if self.settings["strength"] is None else self.settings["strength"], soft=self.settings["soft"], overlay=self.settings["overlay"], screen_off=self.settings["screen_off"], cpu_boost={"choice": self.settings["cpu_boost"], "error": power.boost_problem() or self.boost_error}, away={"quiet": self.settings["home_quiet"], "freeze": self.settings["home_freeze"], "now": self._active() != self._here(), "problem": self.away.problem}, badge=self.settings["badge"], picture={"values": self.settings["picture"], "own": self.settings["picture_own"], "is_own": self.settings["picture_is_own"], "filter": self.colour_filter, "error": self.picture_error}, vrr=await asyncio.to_thread(self._vrr), wake=await asyncio.to_thread(self._wake), clock=self._clock(),
-                     limit=limit, boost=boost, charging=power.charging(), watts=await asyncio.to_thread(self.meter.watts), gpu=await asyncio.to_thread(self.gpu.read), custom=self.settings["custom"], fan=self.settings["fan"], curve={"points": self.settings["curve"], "temps": curve.TEMPS, "least": curve.LEAST, "start": curve.DEFAULT, "missing": curve.missing(), "now": self.curve.now, "problem": self.curve.problem},
+                     lights=self.settings["lights"], lights_problem=self.ambient.problem, rumble=self.pad_strength if self.settings["strength"] is None else self.settings["strength"], soft=self.settings["soft"], overlay=self.settings["overlay"], screen_off=self.settings["screen_off"], profile={"game": self.game, "on": self._own() is not None, "own": profile.groups(self._own() or {})}, cpu_boost={"choice": self._now("cpu_boost"), "error": power.boost_problem() or self.boost_error}, away={"quiet": self.settings["home_quiet"], "freeze": self.settings["home_freeze"], "now": self._active() != self._here(), "problem": self.away.problem}, badge=self.settings["badge"], picture={"values": self._now("picture"), "own": self._now("picture_own"), "is_own": self._now("picture_is_own"), "filter": self.colour_filter, "error": self.picture_error}, vrr=await asyncio.to_thread(self._vrr), wake=await asyncio.to_thread(self._wake), clock=self._clock(),
+                     limit=limit, boost=boost, charging=power.charging(), watts=await asyncio.to_thread(self.meter.watts), gpu=await asyncio.to_thread(self.gpu.read), custom=self._now("custom"), fan=self._now("fan"), curve={"points": self.settings["curve"], "temps": curve.TEMPS, "least": curve.LEAST, "start": curve.DEFAULT, "missing": curve.missing(), "now": self.curve.now, "problem": self.curve.problem},
                      steam_tdp=await asyncio.to_thread(power.steam_tdp),
                      follow=follow.stdout.strip() == "active")
         return state
@@ -1313,12 +1471,16 @@ class Plugin:
         if not self.supported or mode not in MODES:
             return {"ok": False, "error": "not supported"}
         async with self.lock:
-            before = self.settings["mode"], self.settings["boot"]
-            self.settings["mode"], self.settings["boot"] = mode, self._boot()
+            target = self.settings if self._own() is None else self._own()
+            before = dict(target)
+            target.update({"mode": mode} if target is not self.settings else {"mode": mode, "boot": self._boot()})
             try:
                 await asyncio.to_thread(self._use, self._active())
             except Exception as e:
-                self.settings["mode"], self.settings["boot"] = before
+                for name in ("mode", "boot"):
+                    target.pop(name, None)
+                    if name in before:
+                        target[name] = before[name]
                 decky.logger.error("set_mode %s: %s", mode, e)
                 return {"ok": False, "error": str(e)}
             self._save()
@@ -1433,7 +1595,7 @@ class Plugin:
         if not self.supported or self.colour_filter != "":
             return
         async with self.picture_lock:
-            values, before = values or self.settings["picture"], self.picture_error
+            values, before = values or self._now("picture"), self.picture_error
             if values == picture.NEUTRAL and self.picture.shown is None and not again:
                 self.picture_error = None
                 return
@@ -1452,10 +1614,8 @@ class Plugin:
         if self.colour_filter != "":
             return {"ok": False, "error": "Steam's Color Filter is on" if self.colour_filter else "could not read Steam's Color Filter setting"}
         try:
-            self.settings["picture"] = picture.clean(values)
-            self.settings["picture_is_own"] = bool(own)
-            if own:
-                self.settings["picture_own"] = dict(self.settings["picture"])
+            values = picture.clean(values)
+            self._put(picture=values, picture_is_own=bool(own), **({"picture_own": dict(values)} if own else {}))
         except (ValueError, TypeError) as e:
             return {"ok": False, "error": str(e)}
         self._save()
@@ -1683,7 +1843,7 @@ class Plugin:
         except (ValueError, TypeError) as e:
             return {"ok": False, "error": str(e)}
         async with self.lock:
-            self.settings["custom"] = custom
+            self._put(custom=custom)
             self._save()
         return await self.set_mode("custom")
 
@@ -1694,7 +1854,7 @@ class Plugin:
         if fans == "curve" and (why := curve.missing()):
             return {"ok": False, "error": why}
         async with self.lock:
-            self.settings["fan"] = fans
+            self._put(fan=fans)
             self.curve.again()
             self._save()
             try:

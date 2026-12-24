@@ -1,6 +1,6 @@
 import { ButtonItem, ColorPickerModal, ConfirmModal, DialogButton, DropdownItem, Field, Focusable, GamepadButton, Menu, MenuItem, PanelSection, PanelSectionRow, Router, SliderField, ToggleField, showContextMenu, showModal, staticClasses, useQuickAccessVisible } from "@decky/ui";
 import { addEventListener, callable, definePlugin, removeEventListener, toaster } from "@decky/api";
-import { ReactNode, useEffect, useRef, useState } from "react";
+import { Fragment, ReactNode, useEffect, useRef, useState } from "react";
 import { note, problem } from "./log";
 import { FaChevronDown, FaChevronUp, FaFan, FaGamepad, FaLightbulb, FaCog, FaTachometerAlt, FaTv } from "react-icons/fa";
 import { addBadge, refreshBadge } from "./badge";
@@ -16,12 +16,13 @@ interface Lights {
 }
 interface Result { ok: boolean; error: string | null; note?: string | null; }
 interface Curve { points: number[]; temps: number[]; least: number[]; start: number[]; missing: string | null; now: { temp: number; percent: number } | null; problem: string | null }
+interface ProfileState { game: number | null; on: boolean; own: string[] }
 interface LastSleep { slept: boolean | null; minutes: number | null; deep: number | null; used: number | null; plugged: boolean; blame: string | null }
 interface ClockState { on: boolean; error: string | null; problem: string | null; fixed: number | null; sleep: LastSleep | null }
 interface State {
   lights_problem?: string | null;
   supported: boolean; mode?: string | null; fans?: (number | null)[]; temp?: number | null;
-  limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; curve?: Curve; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; dock?: DockState; cpu_boost?: { choice: string; error: string | null }; away?: { quiet: boolean; freeze: boolean; now: boolean; problem: string | null }; badge?: boolean; picture?: PictureState; wake?: { on: boolean; error: string | null }; clock?: ClockState; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
+  limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; curve?: Curve; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; dock?: DockState; cpu_boost?: { choice: string; error: string | null }; away?: { quiet: boolean; freeze: boolean; now: boolean; problem: string | null }; badge?: boolean; picture?: PictureState; wake?: { on: boolean; error: string | null }; clock?: ClockState; profile?: ProfileState; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
 }
 const getState = callable<[], State>("get_state");
 const setMode = callable<[string], Result>("set_mode");
@@ -42,6 +43,7 @@ type Check = { system: string; file: string | null; checks: { name: string; ok: 
 const checkSystem = callable<[], Check>("check_system");
 const setVrr = callable<[boolean], Result>("set_vrr");
 const setWake = callable<[boolean], Result>("set_wake");
+const setProfile = callable<[number, boolean, boolean], Result>("set_profile");
 const setClock = callable<[boolean], Result>("set_clock");
 const setBadge = callable<[boolean], Result>("set_badge");
 const setHomeQuiet = callable<[boolean], Result>("set_home_quiet");
@@ -484,6 +486,32 @@ function MainMenu({ away, mode, refresh }: { away: NonNullable<State["away"]>; m
           description="The game stands still while you are in Steam's menus and goes on when you return. Not for online games: they lose the connection." />
       </PanelSectionRow>
       {(away.quiet || away.freeze) && away.problem && <PanelSectionRow><Field label="Not working now" description={away.problem} /></PanelSectionRow>}
+    </PanelSection>
+  );
+}
+
+const PARTS: Record<string, string> = { power: "power mode", fans: "fans", boost: "CPU boost", picture: "picture", buttons: "buttons" };
+
+function GameSettings({ profile, refresh, onReset }: { profile: ProfileState; refresh: () => Promise<void>; onReset: () => void }) {
+  const game = Router.MainRunningApp as any, app = Number(game?.appid ?? 0), name = game?.display_name ?? "this game";
+  const on = profile.on && profile.game === app;
+  const busy = useRef(false);  // not a disabled switch: that would lose the focus
+  const change = async (value: boolean, reset = false) => {
+    if (busy.current) return;
+    busy.current = true;
+    try { fail("Game settings", await setProfile(app, value, reset)); await refresh(); if (reset) onReset(); } finally { busy.current = false; }
+  };
+  if (!(app > 0)) return null;
+  const own = Object.keys(PARTS).filter((p) => profile.own.includes(p)).map((p) => PARTS[p]).join(", ");
+  return (
+    <PanelSection>
+      <PanelSectionRow>
+        <ToggleField label={`Own settings for ${name}`} checked={on} onChange={(v) => change(v)}
+          description={!on ? "Power mode, fans, CPU boost, picture and buttons for this game only. Your normal settings are back when you close it."
+            : own ? `Only for this game: ${own}. Everything else follows your normal settings.`
+            : "Change the power mode, fans, CPU boost, picture or buttons now, and it only counts for this game."} />
+      </PanelSectionRow>
+      {on && own && <PanelSectionRow><Press layout="below" onClick={() => change(true, true)}>Use my normal settings again</Press></PanelSectionRow>}
     </PanelSection>
   );
 }
@@ -1201,6 +1229,7 @@ function Content() {
   const [state, setState] = useState<State | null>(null);
   const [removed, setRemoved] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [resets, setResets] = useState(0);
   const alive = useRef(true);
   const visible = useQuickAccessVisible();
   shown = visible;
@@ -1235,6 +1264,8 @@ function Content() {
     await refresh();
   };
   const mode = state.mode;
+  // Sliders keep their own values while they are moved, so they start anew when other settings count
+  const whose = `${state.profile?.on ? state.profile.game : 0} ${resets}`;
   const modes = MODES.map((m) => (m.data === "turbo" && state.charging ? { ...m, label: "Turbo (40 W, charging)" } : m));
 
   return (
@@ -1243,6 +1274,8 @@ function Content() {
       if (e.detail.button === GamepadButton.BUMPER_RIGHT) move(1);
     }}>
       <TabBar tab={tab} onPick={pickTab} />
+      {state.profile && <GameSettings profile={state.profile} refresh={refresh} onReset={() => setResets((n) => n + 1)} />}
+      <Fragment key={whose}>
       {tab === "power" && <>
       <PanelSection title="Power mode">
         <PanelSectionRow>
@@ -1251,7 +1284,7 @@ function Content() {
         {mode === "custom" && state.custom && <Custom saved={state.custom} disabled={!!state.error || !!state.follow} onSaved={refresh} />}
         {state.fan && <Fans saved={state.fan} curve={state.curve} mode={state.mode} refresh={refresh} disabled={!!state.error || !!state.follow} />}
         <PanelSectionRow>
-          <ToggleField label="Keep this mode" description="Use it again after a restart" checked={!!state.keep}
+          <ToggleField label="Keep this mode" description={state.profile?.on && state.profile.own.includes("power") ? "Your normal mode, after a restart. This game always uses its own." : "Use it again after a restart"} checked={!!state.keep}
             disabled={!!state.error || !!state.follow} onChange={async (v) => { await setKeep(v); await refresh(); }} />
         </PanelSectionRow>
         {state.follow && (
@@ -1346,6 +1379,7 @@ function Content() {
         <XessPanel />
         <Feedback Press={Press} />
       </>}
+      </Fragment>
     </Focusable>
   );
 }
