@@ -2,6 +2,10 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.28.6
+
+- The plugin can be updated while Steam downloads. Before, it said "busy with a download with the screen off", even with the screen on.
+
 ## 0.28.5
 
 - *Send feedback* moved to the System tab.

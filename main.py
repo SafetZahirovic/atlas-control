@@ -527,7 +527,8 @@ class Plugin:
             return {"ok": False, "error": "not supported"}
         if self.update_lock.locked():
             return {"ok": False, "error": "already busy"}
-        busy = ("a download with the screen off" if self.screen_task and not self.screen_task.done()
+        # Only watching the power button during a download is no reason to wait: unloading gives it back.
+        busy = ("a download with the screen off" if self.dark or self.lowest or self.unlit
                 else "the XeSS XMX driver" if self.xess_task is not None else "OptiScaler" if self.opti_lock.locked()
                 else "new buttons being tried" if self.button_trial else None)
         if busy:
