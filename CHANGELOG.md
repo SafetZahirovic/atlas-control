@@ -2,6 +2,10 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.30.1
+
+- Your own fan curve: a short heat peak no longer sends the fans to almost full speed for half a minute. From 90 °C the heat has to last about three seconds. From 95 °C they still react at once, but are quiet again sooner if it was only a peak.
+
 ## 0.30.0
 
 - New in Power, under Fans: **Your own curve** (experimental). Choose the fan speed at 50, 65, 80 and 90 °C. Linux has no driver for the fans of the Atlas 8, so the plugin builds a small one on your device and loads it. Off by default.

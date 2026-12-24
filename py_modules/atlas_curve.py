@@ -58,24 +58,40 @@ def speed(points, temp):
 
 
 class Smooth:
-    """Follows heat within seconds, ignores peaks of one second, and slows down gently."""
+    """Follows heat within seconds, hardly notices short peaks, and slows down gently.
+
+    From HOT on it stops being gentle after three readings in a row, and from FULL on at once.
+    """
 
     def __init__(self):
         self.temp = self.percent = None
+        self.hot, self.brief = 0, False
 
     def next(self, points, temp, seconds):
         seconds = min(max(seconds, 0), 5)
-        if self.temp is None or temp >= HOT:
-            self.temp = max(temp, self.temp or 0) if temp >= HOT else temp
+        self.hot = self.hot + 1 if temp >= HOT else 0
+        lasting = self.hot >= 3
+        if self.temp is None:
+            self.temp = temp
+        elif lasting:
+            self.temp = max(self.temp, temp)
         else:
             self.temp += (temp - self.temp) * min(1, seconds / (4 if temp > self.temp else 12))
-        wanted = max(speed(points, self.temp), speed(points, temp) if temp >= HOT else 0)
-        if self.percent is None or temp >= HOT and wanted > self.percent:
+        wanted = speed(points, self.temp)
+        if (lasting or temp >= FULL) and speed(points, temp) >= (self.percent or 0):
+            self.brief = not lasting and (self.brief or self.percent != 100)
+            self.percent = speed(points, temp)
+        elif self.percent is None:
             self.percent = wanted
         elif wanted > self.percent + 1:
             self.percent = min(wanted, self.percent + 10 * seconds)
         elif wanted < self.percent - 3:
-            self.percent = max(wanted, self.percent - 2 * seconds)
+            # After one short peak there is no heat to carry away, so it need not be loud for long.
+            self.percent = max(wanted, self.percent - (10 if self.brief else 2) * seconds)
+        else:
+            self.brief = False
+        if lasting:
+            self.brief = False
         return round(self.percent)
 
 
