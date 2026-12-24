@@ -37,7 +37,8 @@ Download mode, before the screen goes dark and when you press the power button a
 
 <img src="images/features/lights.jpg" width="240" alt="Lights tab with effect, colours and brightness">
 
-- Solid or breathing light, or all lights off
+- Effects: solid, breathing, flash, colour cycle, wave, rainbow, two colours, chase, heartbeat and fire, or all lights off. The controller plays them by itself. The logo on the back joins in where its light can, and otherwise stays steady
+- Follows the screen: each of the eight lights takes the colours of its own part of the screen, with the left half on the left ring and the right half on the right one. The plugin reads a few hundred pixels 12 times a second and stores none of them. It pauses while another program records or streams the screen
 - Own colour and brightness for the joystick rings and the logo on the back
 - A different colour for each ring
 - Turn custom lighting off to get the original joystick lighting back
@@ -165,6 +166,7 @@ This plugin was made with help from AI ([Claude](https://claude.com/claude-code)
 
 - [PCGamingWiki](https://www.pcgamingwiki.com) and its editors: which games support XeSS. The list in `xess-games.json` includes their data, which is available under Creative Commons Attribution Non-Commercial Share Alike, not under this project's license
 - LibHandheld and WSGM by Killer Pixel Crew: device protocols (MIT, see LICENSE-LibHandheld.txt)
+- [kbrgb](https://github.com/shwetankg07/kbrgb): the effect numbers of the light chip behind the logo
 - [Atlas8Tweaks](https://github.com/KillerPixelCrew/Atlas8Tweaks): the tested VRR range
 - OptiScaler, xess-xmx-linux and InputPlumber
 

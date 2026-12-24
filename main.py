@@ -22,8 +22,10 @@ import threading
 import time
 
 import decky
+import atlas_ambient as ambient
 import atlas_buttons as buttons
 import atlas_feedback as feedback
+import atlas_lights as light
 import atlas_picture as picture
 import atlas_power as power
 import atlas_report as report
@@ -57,9 +59,8 @@ TRIAL_SECONDS = 15  # new buttons go back by themselves after this
 LIGHT_OFFSET, LIGHT_LENGTH, CHUNK = 586, 883, 55
 MOTOR_OFFSET, MOTOR_LENGTH = 34, 2  # strength of each motor, 0-100; 50 from the factory
 RIGHT_LEDS, LEFT_LEDS = (0, 1, 2, 3), (4, 5, 6, 7)
-EFFECTS = ("solid", "breathing", "off")
 DEFAULT_LIGHTS = {"enabled": False, "effect": "solid", "left": "#00aaff", "right": "#00aaff",
-                  "logo": "#00aaff", "brightness": 60, "logo_brightness": 60, "speed": 10}
+                  "logo": "#00aaff", "second": "#ff00aa", "brightness": 60, "logo_brightness": 60, "speed": 10}
 
 
 KINDS = {8: "input", 9: "output", 11: "feature"}
@@ -142,18 +143,18 @@ def light_offset(section):
 
 
 def edit_lighting(section, lights):
-    """Change only the effect, speed, brightness and the eight visible LEDs."""
+    """Change only the effect's steps, speed, brightness and the eight visible LEDs."""
     o = light_offset(section)
     out = bytearray(section)
-    breathing = lights["effect"] == "breathing"
-    out[o] = 2 if breathing else 1
+    steps = light.frames(lights["effect"], *(rgb(lights[key]) for key in ("left", "right", "second")))
+    out[o] = len(steps)
     out[o + 2] = 20 - lights["speed"]
     out[o + 3] = 0 if lights["effect"] == "off" else lights["brightness"]
-    for leds, side in ((LEFT_LEDS, "left"), (RIGHT_LEDS, "right")):
-        for led in leds:
-            out[o + 4 + led * 3:o + 7 + led * 3] = rgb(lights[side])
-    if breathing:
-        out[o + 31:o + 55] = bytes(24)  # second keyframe: fade to black
+    for i, step in enumerate(steps):
+        for leds, colours in zip((LEFT_LEDS, RIGHT_LEDS), step):
+            for led, colour in zip(leds, colours):
+                at = o + 4 + i * 27 + led * 3
+                out[at:at + 3] = colour
     return bytes(out)
 
 
@@ -209,6 +210,21 @@ class RingLights:
             self._send(0x21, 1, LIGHT_OFFSET + i, len(data), data)
             time.sleep(0.02)
 
+    def aim(self):
+        """Where the colours of a steady light are, for `paint`."""
+        section = self.read()
+        o = light_offset(section)
+        if section[o] != 1:
+            raise RuntimeError("another light effect is active")
+        return LIGHT_OFFSET + o + 4
+
+    def paint(self, place, colours):
+        """Only the colours, many times a second: three bytes for each of the eight lights."""
+        self._send(0x21, 1, place, 24, colours)
+
+    def painted(self, place, colours):
+        return self._read_chunk(place, 24) == colours
+
     def motors(self):
         self.read()  # fails if this firmware stores its settings in another layout
         values = self._read_chunk(MOTOR_OFFSET, MOTOR_LENGTH)
@@ -237,9 +253,24 @@ def set_logo(lights):
         fcntl.ioctl(fd, _ioc(3, 0x07, 11), listing)
         if not 1 <= listing[1] <= 9 or 0x80 not in listing[2:2 + listing[1]]:
             raise RuntimeError("logo light not listed")
-        mode = {"off": 1, "solid": 2, "breathing": 4}[lights["effect"]]
+
+        def can(mode):
+            """Ask the chip which effects this light has. Reading that changes nothing you can see."""
+            try:
+                fcntl.ioctl(fd, _ioc(3, 0x06, 2), bytes([0xA2, 0x80]))
+                answer = bytearray([0xA3]) + bytearray(8)
+                fcntl.ioctl(fd, _ioc(3, 0x07, 9), answer)
+            except OSError as e:
+                decky.logger.warning("logo effects unknown: %s", e)
+                return False
+            effects = int.from_bytes(answer[5:9], "little")
+            decky.logger.info("logo effects: %s", answer.hex())
+            return answer[0] == 0xA3 and answer[1] == 0x80 and bool(effects >> (mode - 1) & 1)
+
+        mode = light.logo_mode(lights["effect"], can)
         level = 0 if mode == 1 else lights["logo_brightness"]
-        packet = bytes([0xA4, 0x80, mode, level, lights["speed"] // 2, 0]) + rgb(lights["logo"]) + b"\x01\x00"
+        packet = bytes([0xA4, 0x80, mode, level, min(9, max(1, lights["speed"] // 2)) if mode in light.ASK_FIRST else lights["speed"] // 2,
+                        1 if mode in light.ASK_FIRST else 0]) + rgb(lights["logo"]) + b"\x01\x00"
         fcntl.ioctl(fd, _ioc(3, 0x06, 11), packet)
     finally:
         os.close(fd)
@@ -344,7 +375,8 @@ class Plugin:
         self.ec = PowerController()
         self.lock = asyncio.Lock()
         self.path = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "settings.json")
-        self.light_lock = asyncio.Lock()
+        self.light_lock, self.light_change = asyncio.Lock(), asyncio.Lock()
+        self.ambient = ambient.Ambient(decky.DECKY_USER, self.light_lock, RingLights)
         self.xess = Xess(decky.DECKY_USER, decky.DECKY_USER_HOME, decky.DECKY_PLUGIN_SETTINGS_DIR,
                          decky.DECKY_PLUGIN_LOG_DIR)
         self.xess_task = None
@@ -538,9 +570,9 @@ class Plugin:
         for key in ("brightness", "logo_brightness"):
             lights[key] = min(100, max(0, int(lights[key])))
         lights["speed"] = min(20, max(0, int(lights["speed"])))
-        if lights["effect"] not in EFFECTS:
+        if lights["effect"] not in light.EFFECTS:
             raise ValueError("unknown effect")
-        for key in ("left", "right", "logo"):
+        for key in ("left", "right", "logo", "second"):
             if not re.fullmatch(r"#[0-9a-fA-F]{6}", lights[key]):
                 raise ValueError("bad colour")
         return lights
@@ -565,6 +597,15 @@ class Plugin:
                 raise RuntimeError("the controller did not keep the new colours")
 
     async def _apply_lights(self):
+        async with self.light_change:
+            await self.ambient.stop()
+            errors = await self._write_lights()
+            lights = self.settings["lights"]
+            if lights["enabled"] and lights["effect"] == "screen" and not self.unlit and not errors:
+                self.ambient.start()
+            return errors
+
+    async def _write_lights(self):
         errors = []
         async with self.light_lock:
             lights = dict(self.settings["lights"])
@@ -906,6 +947,8 @@ class Plugin:
             await self.screen_task
         self.button_watch.cancel()
         self.limit_watch.cancel()
+        self.ambient.closed = True
+        await self.ambient.stop()
         for task in (self.games_task, self.update_task):
             if task:
                 task.cancel()
@@ -1036,7 +1079,7 @@ class Plugin:
         state["mode"] = None if state["error"] else self._wanted()
         follow = await asyncio.to_thread(systemctl, "is-active", FOLLOW_SERVICE)
         state.update(supported=True, temp=cpu_temp(), keep=self.settings["keep"],
-                     lights=self.settings["lights"], rumble=self.pad_strength if self.settings["strength"] is None else self.settings["strength"], soft=self.settings["soft"], overlay=self.settings["overlay"], screen_off=self.settings["screen_off"], badge=self.settings["badge"], picture={"values": self.settings["picture"], "own": self.settings["picture_own"], "is_own": self.settings["picture_is_own"], "filter": self.colour_filter, "error": self.picture_error}, vrr=await asyncio.to_thread(self._vrr), wake=await asyncio.to_thread(self._wake),
+                     lights=self.settings["lights"], lights_problem=self.ambient.problem, rumble=self.pad_strength if self.settings["strength"] is None else self.settings["strength"], soft=self.settings["soft"], overlay=self.settings["overlay"], screen_off=self.settings["screen_off"], badge=self.settings["badge"], picture={"values": self.settings["picture"], "own": self.settings["picture_own"], "is_own": self.settings["picture_is_own"], "filter": self.colour_filter, "error": self.picture_error}, vrr=await asyncio.to_thread(self._vrr), wake=await asyncio.to_thread(self._wake),
                      limit=limit, boost=boost, charging=power.charging(), watts=await asyncio.to_thread(self.meter.watts), gpu=await asyncio.to_thread(self.gpu.read), custom=self.settings["custom"], fan=self.settings["fan"],
                      steam_tdp=await asyncio.to_thread(power.steam_tdp),
                      follow=follow.stdout.strip() == "active")
@@ -1296,7 +1339,7 @@ class Plugin:
             system.need(self.overlay.meters(), "power meters not found")
 
         jobs = (("Power modes", self.ec.mode), ("Fan speeds", fans), ("Power limit", limits), ("Charge limit", lambda: f"{self.ec.charge_limit()} %"),
-                ("Joystick lights", rings), ("Logo light", logo), ("Vibration strength", motors),
+                ("Joystick lights", rings), ("Logo light", logo), ("Lights that follow the screen", lambda: ambient.possible() and None), ("Vibration strength", motors),
                 ("Vibration device", lambda: system.need(rumble.find_pad(), "gamepad not found") and None),
                 ("Button remapping", lambda: buttons.device() and None), ("Watts in the overlay", overlay),
                 ("Downloads with the screen off", lambda: system.need(screen.buttons(), "power button not found") and None), ("VRR from 28 Hz", refresh), ("Picture", lambda: self.picture.possible() and None), ("Wake with a controller", lambda: self.wake.possible() and None),

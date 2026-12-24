@@ -2,6 +2,12 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.28.2
+
+- New light effects for the joystick rings: flash, colour cycle, wave, rainbow, two colours, chase, heartbeat and fire. The logo on the back joins in where its light can.
+- The joystick rings can follow the colours on the screen. Each of the eight lights has its own part of it. It pauses while another program records the screen; this is not tried yet with Steam's own recording and Remote Play.
+- The speed can be set for every moving effect.
+
 ## 0.26.3
 
 - The XeSS badge also shows in Steam's search, for your own games and for games in the store. DLC has no badge.

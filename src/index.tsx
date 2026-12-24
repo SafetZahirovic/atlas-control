@@ -1,4 +1,4 @@
-import { ButtonItem, ColorPickerModal, ConfirmModal, DialogButton, Field, Focusable, GamepadButton, Menu, MenuItem, PanelSection, PanelSectionRow, Router, SliderField, ToggleField, showContextMenu, showModal, staticClasses, useQuickAccessVisible } from "@decky/ui";
+import { ButtonItem, ColorPickerModal, ConfirmModal, DialogButton, DropdownItem, Field, Focusable, GamepadButton, Menu, MenuItem, PanelSection, PanelSectionRow, Router, SliderField, ToggleField, showContextMenu, showModal, staticClasses, useQuickAccessVisible } from "@decky/ui";
 import { addEventListener, callable, definePlugin, removeEventListener, toaster } from "@decky/api";
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { note, problem } from "./log";
@@ -12,10 +12,11 @@ import { switchOverrides } from "./launch";
 import { Overview, Splash } from "./splash";
 
 interface Lights {
-  enabled: boolean; effect: "solid" | "breathing" | "off"; left: string; right: string; logo: string; brightness: number; logo_brightness: number; speed: number;
+  enabled: boolean; effect: string; left: string; right: string; logo: string; second: string; brightness: number; logo_brightness: number; speed: number;
 }
 interface Result { ok: boolean; error: string | null; note?: string | null; }
 interface State {
+  lights_problem?: string | null;
   supported: boolean; mode?: string | null; fans?: (number | null)[]; temp?: number | null;
   limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; badge?: boolean; picture?: PictureState; wake?: { on: boolean; error: string | null }; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
 }
@@ -192,7 +193,23 @@ function ColorButton({ label, value, onPick }: { label: string; value: string; o
   );
 }
 
-function Lighting({ saved, onSave }: { saved: Lights; onSave: (l: Lights) => void }) {
+const EFFECTS: { data: string; label: string; about?: string }[] = [
+  { data: "solid", label: "Solid" }, { data: "breathing", label: "Breathing" },
+  { data: "flash", label: "Flash", about: "Blinks on and off." },
+  { data: "cycle", label: "Colour cycle", about: "Both rings go through all colours together." },
+  { data: "wave", label: "Wave", about: "Colours move from the left ring to the right one." },
+  { data: "rainbow", label: "Rainbow", about: "All colours turn around each ring." },
+  { data: "two", label: "Two colours", about: "Fades between two colours of your own." },
+  { data: "chase", label: "Chase", about: "One light runs around each ring." },
+  { data: "heartbeat", label: "Heartbeat", about: "Two quick beats and a pause." },
+  { data: "fire", label: "Fire", about: "Flickers like flames." },
+  { data: "screen", label: "Follows the screen", about: "Each of the four lights in a ring shows the colours of its own part of the screen. The left ring has the left half. Uses a little more power than the other effects." },
+  { data: "off", label: "Lights off" },
+];
+const COLOURFUL = ["cycle", "wave", "rainbow", "fire", "screen"]; // these bring their own colours
+const STEADY_BACK = ["flash", "two", "chase", "fire", "screen"];
+
+function Lighting({ saved, problem, onSave }: { saved: Lights; problem?: string | null; onSave: (l: Lights) => void }) {
   const [lights, setLocal] = useState(saved);
   const latest = useRef(saved);
   const timer = useRef<number>();
@@ -203,6 +220,7 @@ function Lighting({ saved, onSave }: { saved: Lights; onSave: (l: Lights) => voi
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(async () => fail("Lighting", await setLights(latest.current)), 400);
   };
+  const own = COLOURFUL.includes(lights.effect);
   return (
     <PanelSection title="Lighting">
       <PanelSectionRow>
@@ -211,12 +229,13 @@ function Lighting({ saved, onSave }: { saved: Lights; onSave: (l: Lights) => voi
       </PanelSectionRow>
       {lights.enabled && <>
         <PanelSectionRow>
-          <Steps label="Effect" selectedOption={lights.effect}
-            rgOptions={[{ data: "solid", label: "Solid" }, { data: "breathing", label: "Breathing" }, { data: "off", label: "Lights off" }]}
-            onChange={(o) => change({ effect: o.data })} />
+          <DropdownItem label="Effect" description={EFFECTS.find((e) => e.data === lights.effect)?.about} selectedOption={lights.effect}
+            rgOptions={EFFECTS.map(({ data, label }) => ({ data, label }))} onChange={(o: { data: string }) => change({ effect: o.data })} />
         </PanelSectionRow>
+        {lights.effect === "screen" && problem && <PanelSectionRow><div style={{ fontSize: 12, color: "#ffc82c" }}>Not following now: {problem}.</div></PanelSectionRow>}
         {lights.effect !== "off" && <>
-          <ColorButton label={lights.left === lights.right ? "Rings" : "Rings (now two colours)"} value={lights.left} onPick={(left) => change({ left, right: left })} />
+          {!own && <ColorButton label={lights.left === lights.right ? "Rings" : "Rings (now two colours)"} value={lights.left} onPick={(left) => change({ left, right: left })} />}
+          {lights.effect === "two" && <ColorButton label="Second colour" value={lights.second} onPick={(second) => change({ second })} />}
           <PanelSectionRow>
             <SliderField label="Rings brightness" value={lights.brightness} min={0} max={100} step={5} showValue onChange={(brightness) => change({ brightness })} />
           </PanelSectionRow>
@@ -224,11 +243,13 @@ function Lighting({ saved, onSave }: { saved: Lights; onSave: (l: Lights) => voi
           <PanelSectionRow>
             <SliderField label="Back brightness" value={lights.logo_brightness} min={0} max={100} step={5} showValue onChange={(logo_brightness) => change({ logo_brightness })} />
           </PanelSectionRow>
-          <Accordion id="lights" label="Each ring by itself">
+          {STEADY_BACK.includes(lights.effect) && <PanelSectionRow><div style={{ fontSize: 12, opacity: 0.7 }}>The light on the back stays steady with this effect.</div></PanelSectionRow>}
+          {own && !STEADY_BACK.includes(lights.effect) && <PanelSectionRow><div style={{ fontSize: 12, opacity: 0.7 }}>The light on the back joins in if it can, and otherwise stays steady in its own colour.</div></PanelSectionRow>}
+          {!own && <Accordion id="lights" label="Each ring by itself">
             <ColorButton label="Left ring" value={lights.left} onPick={(left) => change({ left })} />
             <ColorButton label="Right ring" value={lights.right} onPick={(right) => change({ right })} />
-          </Accordion>
-          {lights.effect === "breathing" && (
+          </Accordion>}
+          {lights.effect !== "solid" && lights.effect !== "screen" && (
             <PanelSectionRow>
               <SliderField label="Speed" value={lights.speed} min={0} max={20} step={1} showValue onChange={(speed) => change({ speed })} />
             </PanelSectionRow>
@@ -1135,7 +1156,7 @@ function Content() {
         {state.picture && <Picture state={state.picture} Press={Press} Steps={Steps} fail={fail} />}
         {state.vrr && <Screen vrr={state.vrr} refresh={refresh} />}
       </>}
-      {tab === "lights" && state.lights && <Lighting saved={state.lights} onSave={(lights) => save({ lights })} />}
+      {tab === "lights" && state.lights && <Lighting saved={state.lights} problem={state.lights_problem} onSave={(lights) => save({ lights })} />}
       {tab === "controls" && <><Buttons /><Vibration saved={state.rumble ?? 50} savedSoft={state.soft ?? 0} onSave={(rumble, soft) => save({ rumble, soft })} /></>}
       {tab === "optiscaler" && <>
         <OtherGames />
