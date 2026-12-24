@@ -60,7 +60,7 @@ Download mode, before the screen goes dark and when you press the power button a
 - Adds [OptiScaler](https://github.com/optiscaler/OptiScaler) to single games, and removes it again
 - Shows which upscalers a game has, tells you when it already supports XeSS, and refuses games where it finds anti-cheat software
 - **XeSS badge** on covers in the library and on a game's page, for games known to support XeSS, installed or not. You can turn it off
-  - The names come from [our own list](xess-games.json), checked against the games' announcements on Steam. It is not complete: no badge does not mean no XeSS
+  - The [list](xess-games.json) is made once a week from [PCGamingWiki](https://www.pcgamingwiki.com), with their permission, and [our own additions](xess-games-own.json). It is not complete: no badge does not mean no XeSS
   - The plugin downloads the list from GitHub once a week while the badge or the collection is on, and sends nothing about your library
   - Installed games with XeSS files of their own get the badge too
 - **XeSS collection**, off by default: a Steam collection with the XeSS games in your library, which grows with the list
@@ -161,6 +161,7 @@ This plugin was made with help from AI ([Claude](https://claude.com/claude-code)
 
 ## Thanks
 
+- [PCGamingWiki](https://www.pcgamingwiki.com) and its editors: which games support XeSS. The list in `xess-games.json` includes their data, which is available under Creative Commons Attribution Non-Commercial Share Alike, not under this project's license
 - LibHandheld and WSGM by Killer Pixel Crew: device protocols (MIT, see LICENSE-LibHandheld.txt)
 - [Atlas8Tweaks](https://github.com/KillerPixelCrew/Atlas8Tweaks): the tested VRR range
 - OptiScaler, xess-xmx-linux and InputPlumber

@@ -1,0 +1,42 @@
+# Updates xess-games.json once a week from PCGamingWiki, with their permission.
+# Needs the secrets PCGW_USER and PCGW_PASSWORD: a bot password that may only query Cargo data.
+name: XeSS games
+
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write # to save the list
+
+concurrency: xess-games
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Get the list
+        env:
+          PCGW_USER: ${{ secrets.PCGW_USER }}
+          PCGW_PASSWORD: ${{ secrets.PCGW_PASSWORD }}
+          PCGW_CONTACT: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          if [[ -z "$PCGW_USER" || -z "$PCGW_PASSWORD" ]]; then
+            echo "::error::The secrets PCGW_USER and PCGW_PASSWORD are missing"
+            exit 1
+          fi
+          python3 tools/xess_list.py | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "${PIPESTATUS[0]}"
+
+      - name: Save it
+        run: |
+          git diff --quiet -- xess-games.json && exit 0
+          python3 -c 'import sys; sys.path.insert(0, "py_modules"); import atlas_games; atlas_games.parse(open("xess-games.json").read())'
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update the list of XeSS games" -- xess-games.json
+          git push
