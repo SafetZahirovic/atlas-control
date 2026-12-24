@@ -1141,7 +1141,7 @@ function Content() {
         <OtherGames />
         <PanelSection title="Library">
           <PanelSectionRow>
-            <ToggleField label="XeSS badge" description="In your library and on a game's page, for games known to support XeSS. The list is updated once a week with data from PCGamingWiki. It is not complete." checked={!!state.badge}
+            <ToggleField label="XeSS badge" description="In your library, on a game's page and in Steam's search, for games known to support XeSS. The list is updated once a week with data from PCGamingWiki. It is not complete." checked={!!state.badge}
               onChange={async (v) => { fail("XeSS badge", await setBadge(v)); refreshBadge(); await refresh(); }} />
           </PanelSectionRow>
           <PanelSectionRow><CollectionSwitch fail={fail} /></PanelSectionRow>

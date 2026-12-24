@@ -60,7 +60,7 @@ Download mode, before the screen goes dark and when you press the power button a
 
 - Adds [OptiScaler](https://github.com/optiscaler/OptiScaler) to single games, and removes it again
 - Shows which upscalers a game has, tells you when it already supports XeSS, and refuses games where it finds anti-cheat software
-- **XeSS badge** on covers in the library and on a game's page, for games known to support XeSS, installed or not. You can turn it off
+- **XeSS badge** on covers in the library, on a game's page and in Steam's search (also for games in the store), for games known to support XeSS, installed or not. You can turn it off
   - The [list](xess-games.json) is made once a week from [PCGamingWiki](https://www.pcgamingwiki.com), with their permission, and [our own additions](xess-games-own.json). It is not complete: no badge does not mean no XeSS
   - The plugin downloads the list from GitHub once a week while the badge or the collection is on, and sends nothing about your library
   - Installed games with XeSS files of their own get the badge too

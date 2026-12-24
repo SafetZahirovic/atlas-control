@@ -40,15 +40,40 @@ function markCovers(page: Document) {
   for (const box of Array.from(page.getElementsByClassName(boxes.LibraryItemBox))) {
     const small = [boxes.InLibraryManager, boxes.InDownloads].some((name) => name && box.classList.contains(name));
     const wanted = !small && games.size > 0 && games.has(appOn(box));
-    const mark = box.querySelector(`:scope > .${MARK}`);
-    if (mark && !wanted) mark.remove();
-    if (!mark && wanted) {
-      const label = page.createElement("div");
-      label.className = MARK;
-      label.textContent = "XeSS";
-      Object.assign(label.style, STYLE, { top: "6px", left: "6px", zIndex: "3", padding: "1px 6px", fontSize: "11px", lineHeight: "16px", borderRadius: "3px" });
-      box.append(label);
-    }
+    mark(page, box, wanted);
+  }
+}
+
+function mark(page: Document, box: Element, wanted: boolean) {
+  const old = box.querySelector(`:scope > .${MARK}`);
+  if (old && !wanted) old.remove();
+  if (!old && wanted) {
+    const label = page.createElement("div");
+    label.className = MARK;
+    label.textContent = "XeSS";
+    Object.assign(label.style, STYLE, { top: "6px", left: "6px", zIndex: "3", padding: "1px 6px", fontSize: "11px", lineHeight: "16px", borderRadius: "3px" });
+    box.append(label);
+  }
+}
+
+/** The game that a search result is about: one of your own, or one from the store. 0 for DLC, friends, tags and bundles. */
+function resultOf(picture: Element): number {
+  const key = Object.keys(picture).find((k) => k.startsWith("__reactFiber$"));
+  let node = key && (picture as any)[key];
+  for (let i = 0; node && i < 40; i++, node = node.return) {
+    const item = node.memoizedProps?.item; // a result never becomes another one, so this can't be old
+    if (!item) continue;
+    if (typeof item.GetAppID === "function") return item.GetStoreItemType?.() === 0 && item.GetAppType?.() !== 4 ? item.GetAppID() : 0;
+    return typeof item.appid === "number" ? item.appid : 0;
+  }
+  return 0;
+}
+
+/** The names of Steam's styles change with every version, but the roles for screen readers stay. */
+function markResults(page: Document) {
+  for (const box of Array.from(page.querySelectorAll('[role="grid"] [role="row"] [role="link"]'))) {
+    const picture = box.querySelector("img");
+    mark(page, box, !!picture && games.size > 0 && games.has(resultOf(picture)));
   }
 }
 
@@ -117,7 +142,7 @@ function Finder() {
   const here = useRef<HTMLSpanElement>(null);
   const [found, setFound] = useState<{ picture: Element; appid: number } | null>(null);
   useEffect(() => {
-    let page: Document | undefined, covers = true;
+    let page: Document | undefined, covers = true, results = true;
     const look = () => {
       page = (Router as any)?.WindowStore?.GamepadUIMainWindowInstance?.BrowserWindow?.document ?? here.current?.ownerDocument;
       const name = appDetailsHeaderClasses?.TopCapsule;
@@ -125,6 +150,7 @@ function Finder() {
       const appid = picture?.parentElement ? gameOf(picture) : 0;
       setFound((old) => (!picture || !appid ? null : old?.picture === picture && old.appid === appid ? old : { picture, appid }));
       try { if (page && covers) markCovers(page); } catch (e) { covers = false; problem("no XeSS badges in the library", e); }
+      try { if (page && results) markResults(page); } catch (e) { results = false; problem("no XeSS badges in the search", e); }
     };
     const id = window.setInterval(look, 500);
     look();

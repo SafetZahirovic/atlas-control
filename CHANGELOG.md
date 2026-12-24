@@ -2,6 +2,10 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.26.3
+
+- The XeSS badge also shows in Steam's search, for your own games and for games in the store. DLC has no badge.
+
 ## 0.26.1
 
 - Wake the Atlas by turning on a Bluetooth controller. It is off by default, in the new System tab. While it is on, Bluetooth controllers are turned off when the Atlas goes to sleep, because a controller that is still on would wake it right away. Tried with an Xbox controller so far.
