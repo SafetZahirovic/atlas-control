@@ -14,8 +14,12 @@ MODES = {"ultra": (12, 12, "balanced"), "quiet": (15, 15, "balanced"), "balanced
 
 
 def fans(mode, override):
-    """The firmware mode whose fans to use: quiet everywhere but in Turbo, unless the user chose one for all modes."""
-    return override if override != "auto" else "turbo" if mode == "turbo" else "quiet"
+    """The firmware mode whose fans to use: quiet everywhere but in Turbo, unless the user chose one for all modes.
+
+    Balance has the fastest fans. The firmware's own Turbo turned them no faster than Quiet: 3550 RPM at 70 C and 40 W,
+    against 4450 in Balance, and the same on battery.
+    """
+    return override if override != "auto" else "balance" if mode == "turbo" else "quiet"
 
 
 def charging():

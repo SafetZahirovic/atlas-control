@@ -48,7 +48,7 @@ HID_ID = "00001025:0000174B"
 VENDOR, PRODUCT = "Acer", "Predator PA08-I51"
 # Measured by WSGM on this model: 35, 40 and 30 W. The numbers in Acer's own app are in another order.
 MODE_NUMBERS = {"balance": 0, "turbo": 1, "quiet": 2}
-FAN_CHOICES = ("auto",) + tuple(MODE_NUMBERS)
+FAN_CHOICES = ("auto", "quiet", "balance")
 MODES = tuple(power.MODES) + ("custom",)
 NAMES = {0: "balance", 1: "turbo", 2: "quiet", 3: "manual"}
 FANS = (4, 8)
@@ -301,6 +301,16 @@ class PowerController:
         raise RuntimeError("power controller not found")
 
     def transact(self, command, fields):
+        """Asks again if the answer was meant for another program. Nothing asked here does harm twice."""
+        for left in (2, 1, 0):
+            try:
+                return self._transact(command, fields)
+            except RuntimeError as e:
+                if not left or not str(e).startswith("unexpected reply"):
+                    raise
+                time.sleep(0.05)
+
+    def _transact(self, command, fields):
         self.open()
         payload = bytearray(self.length)
         payload[0:4] = b"\x00\xA0" + struct.pack("<H", command)
@@ -409,6 +419,8 @@ class Plugin:
                 self.settings["strength"] = min(100, max(0, int(self.settings["strength"])))
             self.settings["custom"] = self._clean_custom(self.settings["custom"])
             self.settings.pop("fans", None)  # one choice per mode, only in 0.13.1
+            if self.settings["fan"] == "turbo":
+                self.settings["fan"] = "balance"  # until 0.29.0; whoever chose it wanted the fastest
             if self.settings["fan"] not in FAN_CHOICES:
                 self.settings["fan"] = "auto"
             if self.settings["mode"] == "balance":

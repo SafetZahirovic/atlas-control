@@ -2,6 +2,11 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.29.1
+
+- Fans: the Turbo power mode now gets the fastest fans. The Atlas's own Turbo setting turned them no faster than Quiet, while Balance is about 25 % faster. So Automatic uses Balance in Turbo, and the Turbo choice for the fans is gone. If you had chosen it, you now have Balance.
+- The plugin asks the fan chip again if another program was talking to it at the same moment, instead of showing an error.
+
 ## 0.29.0
 
 - New in Power: **Ultra quiet** in the main menu. 12 W while you are in Steam's menus, also with a game in the background. Your own mode is back as soon as you return to the game. Off by default.

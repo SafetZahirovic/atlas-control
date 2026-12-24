@@ -48,7 +48,7 @@ const screenOffStop = callable<[], void>("screen_off_stop");
 const setKeep = callable<[boolean], void>("set_keep");
 const stopFollow = callable<[], boolean>("stop_follow");
 
-const FANS = [{ data: "auto", label: "Automatic" }, { data: "quiet", label: "Quiet" }, { data: "balance", label: "Balance" }, { data: "turbo", label: "Turbo" }];
+const FANS = [{ data: "auto", label: "Automatic" }, { data: "quiet", label: "Quiet" }, { data: "balance", label: "Balance (fastest)" }];
 const SPEEDS = [{ data: "low", label: "Low (slow in games)" }, { data: "balanced", label: "Balanced" }, { data: "high", label: "High" }];
 const MODES = [
   { data: "ultra", label: "Ultra quiet (12 W)" }, { data: "quiet", label: "Quiet (15 W)" }, { data: "balanced", label: "Balanced (20 W)" },
@@ -1058,7 +1058,7 @@ function Fans({ saved, disabled }: { saved: string; disabled: boolean }) {
   return (
     <Accordion id="fans" label={`Fans: ${FANS.find((f) => f.data === value)?.label}`}>
       <PanelSectionRow>
-        <Steps label="All modes" description={value === "auto" ? "Quiet in every mode, except Turbo" : "Used in every mode, whichever you choose"} selectedOption={value}
+        <Steps label="All modes" description={value === "auto" ? "Quiet in every mode, except Turbo: that uses Balance, the fastest" : "Used in every mode, whichever you choose"} selectedOption={value}
           rgOptions={FANS} disabled={disabled} onChange={(o) => change(o.data)} />
       </PanelSectionRow>
     </Accordion>

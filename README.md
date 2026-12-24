@@ -16,7 +16,7 @@ Everything is in Steam's quick access menu, in five tabs. Switch between them wi
 
 - **Power modes:** Ultra quiet 12 W, Quiet 15 W, Balanced 20 W, Performance 25 W and Turbo 30 W (40 W while charging)
 - **Custom mode:** a steady limit (P1) of 8-40 W, short bursts (P2) up to 65 W, and low, balanced or high processor speed
-- **Fans:** Automatic, Quiet, Balance or Turbo, used in every power mode
+- **Fans:** Automatic, Quiet or Balance (the fastest), used in every power mode
 - **Keep this mode:** uses the same mode again after a restart
 - **Ultra quiet in the main menu**, off by default: 12 W while you are in Steam's menus, also with a game in the background. Your own mode is back as soon as you return to the game
 - **Freeze the game in the main menu**, off by default: the game stands still until you return. Not for online games, as they lose the connection
