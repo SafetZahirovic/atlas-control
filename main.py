@@ -32,6 +32,7 @@ import atlas_screen as screen
 from atlas_overlay import Overlay
 import atlas_system as system
 import atlas_vrr as vrr
+import atlas_wake as wake
 from atlas_keys import Keyboard
 from atlas_optiscaler import Optiscaler
 from atlas_feedback import Feedback, compose
@@ -359,7 +360,7 @@ class Plugin:
         self.updater = Updater(decky.DECKY_USER, os.path.dirname(os.path.abspath(__file__)))
         self.update_lock, self.update_task, next_update = asyncio.Lock(), None, next_check
         self.original = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "original-lighting.bin")
-        self.settings = {"keep": False, "mode": None, "lights": dict(DEFAULT_LIGHTS), "strength": None, "soft": 0, "overlay": False, "vrr": False, "screen_off": False, "badge": True, "collections": [], "auto_update": False, "bad_update": None, "picture": dict(picture.NEUTRAL), "picture_own": None, "picture_is_own": False, "buttons": None,
+        self.settings = {"keep": False, "mode": None, "lights": dict(DEFAULT_LIGHTS), "strength": None, "soft": 0, "overlay": False, "vrr": False, "screen_off": False, "badge": True, "collections": [], "auto_update": False, "bad_update": None, "picture": dict(picture.NEUTRAL), "picture_own": None, "picture_is_own": False, "wake": False, "buttons": None,
                          "custom": {"watts": 15, "boost": 15, "speed": "balanced"}, "fan": "auto", "boot": None, "stock": None}
         self.meter, self.gpu = power.Meter(), power.Graphics()
         self.rumble_pad, self.softener, self.pad_strength = None, rumble.Softener(), 50
@@ -403,6 +404,9 @@ class Plugin:
                     await asyncio.to_thread(vrr.tidy)
             except Exception as e:
                 decky.logger.warning("vrr: %s", e)
+        self.wake, self.wake_lock = wake.Wake(lambda text: decky.logger.info("wake: %s", text)), asyncio.Lock()
+        if self.supported and self.settings["wake"]:
+            await self.wake.start()
         self.overlay = Overlay(decky.DECKY_USER, decky.DECKY_USER_HOME)
         if self.supported and self.settings["overlay"]:
             try:
@@ -906,6 +910,10 @@ class Plugin:
             if task:
                 task.cancel()
         await self._show_picture(dict(picture.NEUTRAL))  # without the plugin there is no way to change it back
+        try:
+            await self.wake.stop()  # nobody would turn the controllers off before sleep
+        except Exception as e:
+            decky.logger.warning("wake: %s", e)
         await asyncio.to_thread(self.overlay.stop)
         async with self.button_lock:
             await self._undo_buttons()
@@ -1028,7 +1036,7 @@ class Plugin:
         state["mode"] = None if state["error"] else self._wanted()
         follow = await asyncio.to_thread(systemctl, "is-active", FOLLOW_SERVICE)
         state.update(supported=True, temp=cpu_temp(), keep=self.settings["keep"],
-                     lights=self.settings["lights"], rumble=self.pad_strength if self.settings["strength"] is None else self.settings["strength"], soft=self.settings["soft"], overlay=self.settings["overlay"], screen_off=self.settings["screen_off"], badge=self.settings["badge"], picture={"values": self.settings["picture"], "own": self.settings["picture_own"], "is_own": self.settings["picture_is_own"], "filter": self.colour_filter, "error": self.picture_error}, vrr=await asyncio.to_thread(self._vrr),
+                     lights=self.settings["lights"], rumble=self.pad_strength if self.settings["strength"] is None else self.settings["strength"], soft=self.settings["soft"], overlay=self.settings["overlay"], screen_off=self.settings["screen_off"], badge=self.settings["badge"], picture={"values": self.settings["picture"], "own": self.settings["picture_own"], "is_own": self.settings["picture_is_own"], "filter": self.colour_filter, "error": self.picture_error}, vrr=await asyncio.to_thread(self._vrr), wake=await asyncio.to_thread(self._wake),
                      limit=limit, boost=boost, charging=power.charging(), watts=await asyncio.to_thread(self.meter.watts), gpu=await asyncio.to_thread(self.gpu.read), custom=self.settings["custom"], fan=self.settings["fan"],
                      steam_tdp=await asyncio.to_thread(power.steam_tdp),
                      follow=follow.stdout.strip() == "active")
@@ -1215,6 +1223,28 @@ class Plugin:
             self._save()
         return {"ok": True, "error": None}
 
+    async def set_wake(self, on):
+        """Let Bluetooth controllers wake the device, and turn them off before it sleeps"""
+        if not self.supported:
+            return {"ok": False, "error": "not supported"}
+        async with self.wake_lock:
+            try:
+                if on:
+                    await asyncio.to_thread(self.wake.allow, True)
+                    await self.wake.start()
+                else:
+                    await self.wake.stop()
+            except Exception as e:
+                decky.logger.error("wake: %s", e)
+                return {"ok": False, "error": str(e)}
+            self.settings["wake"] = bool(on)
+            self._save()
+        return {"ok": True, "error": None}
+
+    def _wake(self):
+        works, why = system.attempt(lambda: self.wake.possible() and None)
+        return {"on": self.settings["wake"], "error": None if works else why}
+
     def _vrr(self):
         if not self.vrr_ready:
             return None
@@ -1269,7 +1299,7 @@ class Plugin:
                 ("Joystick lights", rings), ("Logo light", logo), ("Vibration strength", motors),
                 ("Vibration device", lambda: system.need(rumble.find_pad(), "gamepad not found") and None),
                 ("Button remapping", lambda: buttons.device() and None), ("Watts in the overlay", overlay),
-                ("Downloads with the screen off", lambda: system.need(screen.buttons(), "power button not found") and None), ("VRR from 28 Hz", refresh), ("Picture", lambda: self.picture.possible() and None),
+                ("Downloads with the screen off", lambda: system.need(screen.buttons(), "power button not found") and None), ("VRR from 28 Hz", refresh), ("Picture", lambda: self.picture.possible() and None), ("Wake with a controller", lambda: self.wake.possible() and None),
                 ("OptiScaler download", lambda: system.need(any(system.has(p) for p in ("7z", "7zz", "7za", "bsdtar")), "no 7z program") and None),
                 ("XeSS XMX installer", lambda: system.need(system.has("runuser") and system.has("curl"), "runuser or curl missing") and None))
         return [dict(zip(("name", "ok", "note"), (title, *system.attempt(job)))) for title, job in jobs]

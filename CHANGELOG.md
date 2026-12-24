@@ -2,6 +2,12 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.26.1
+
+- Wake the Atlas by turning on a Bluetooth controller. It is off by default, in the new System tab. While it is on, Bluetooth controllers are turned off when the Atlas goes to sleep, because a controller that is still on would wake it right away. Tried with an Xbox controller so far.
+- The Driver tab is now called System.
+- The list of XeSS games is now made with data from PCGamingWiki, with their permission. It still updates itself once a week.
+
 ## 0.25.4
 
 - New Screen tab, with the VRR range and new picture settings: brightness, contrast, vibrancy and warmth, with a few presets and your own. They work for the whole screen, in every game without HDR. Everything except Standard costs some frame rate: about 14 % in our test, because Gamescope then has to draw every frame itself.

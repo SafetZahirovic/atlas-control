@@ -22,6 +22,7 @@ Everything is in Steam's quick access menu, in five tabs. Switch between them wi
 - **Picture:** brightness, contrast, vibrancy and warmth for the whole screen, with presets. Costs some frame rate while it is used (about 14 % in our test). Not for HDR games, and not together with Steam's own Color Filter
 - **VRR from 28 Hz** instead of 48 Hz on the built-in screen, for smoother games between 28 and 48 FPS (Bazzite only)
 - **Download with screen off:** while Steam downloads, the power button turns the screen off instead of putting the Atlas to sleep. It then uses at most 8 W, turns the joystick lights off (and the back light, with custom lighting on), and sleeps when Steam is done or the battery drops below 20 %. Press the button again to see the progress, and any other button 4 times to go back to Steam
+- **Wake with a Bluetooth controller**, off by default: turn on a paired controller to wake the Atlas. While this is on, Bluetooth controllers are turned off when it goes to sleep. Tried with an Xbox controller; please tell which others work. Not for controllers with a cable or a USB receiver
 - **Status:** fan speeds, CPU temperature, power use, power limits, graphics load and clock, and what holds the graphics back
 - **Watts in the overlay:** CPU and GPU power in Steam's performance overlay
 - **Updates** from inside the plugin with one press, or by itself if you turn that on. The old version comes back if a new one does not start
@@ -72,7 +73,7 @@ Download mode, before the screen goes dark and when you press the power button a
 - **Image:** render resolution, sharpness and an FPS display
 - **Changes while you play:** many settings apply right away. The panel says when a game needs a restart
 
-### Driver
+### XeSS XMX driver
 
 - Installs, updates and removes [xess-xmx-linux](https://github.com/HHHHanasak1/xess-xmx-linux), which lets XeSS use the XMX cores of the Intel graphics
 - Shows the installed and latest version
@@ -87,6 +88,7 @@ Download mode, before the screen goes dark and when you press the power button a
 | Watts in the overlay | Works | Expected | Expected |
 | VRR from 28 Hz | New, needs testers | Not available | Not available |
 | Picture | New, needs testers | Not tried yet | Not tried yet |
+| Wake with a Bluetooth controller | New, needs testers | Not tried yet | Not tried yet |
 | OptiScaler | Needs a 7z program | Expected | Expected |
 | XeSS XMX driver | Works | Tested by its maker on another handheld | Expected |
 

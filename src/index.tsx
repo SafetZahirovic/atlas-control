@@ -2,7 +2,7 @@ import { ButtonItem, ColorPickerModal, ConfirmModal, DialogButton, Field, Focusa
 import { addEventListener, callable, definePlugin, removeEventListener, toaster } from "@decky/api";
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { note, problem } from "./log";
-import { FaChevronDown, FaChevronUp, FaFan, FaGamepad, FaLightbulb, FaMicrochip, FaTachometerAlt, FaTv } from "react-icons/fa";
+import { FaChevronDown, FaChevronUp, FaFan, FaGamepad, FaLightbulb, FaCog, FaTachometerAlt, FaTv } from "react-icons/fa";
 import { addBadge, refreshBadge } from "./badge";
 import { CollectionSwitch, watchCollection } from "./collection";
 import { Feedback } from "./feedback";
@@ -17,7 +17,7 @@ interface Lights {
 interface Result { ok: boolean; error: string | null; note?: string | null; }
 interface State {
   supported: boolean; mode?: string | null; fans?: (number | null)[]; temp?: number | null;
-  limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; badge?: boolean; picture?: PictureState; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
+  limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; badge?: boolean; picture?: PictureState; wake?: { on: boolean; error: string | null }; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
 }
 const getState = callable<[], State>("get_state");
 const setMode = callable<[string], Result>("set_mode");
@@ -36,6 +36,7 @@ const setOverlay = callable<[boolean], Result>("set_overlay");
 type Check = { system: string; file: string | null; checks: { name: string; ok: boolean; note: string }[] };
 const checkSystem = callable<[], Check>("check_system");
 const setVrr = callable<[boolean], Result>("set_vrr");
+const setWake = callable<[boolean], Result>("set_wake");
 const setBadge = callable<[boolean], Result>("set_badge");
 const setScreenOff = callable<[boolean], Result>("set_screen_off");
 const screenOffNews = callable<[boolean], void>("screen_off_news");
@@ -925,7 +926,7 @@ const TABS: { id: string; label: string; icon: ReactNode }[] = [
   { id: "lights", label: "Lights", icon: <FaLightbulb /> },
   { id: "controls", label: "Controls", icon: <FaGamepad /> },
   { id: "optiscaler", label: "OptiScaler", icon: <FaTachometerAlt /> },
-  { id: "driver", label: "Driver", icon: <FaMicrochip /> },
+  { id: "system", label: "System", icon: <FaCog /> },
 ];
 let lastTab = "power";
 
@@ -1140,13 +1141,24 @@ function Content() {
         <OtherGames />
         <PanelSection title="Library">
           <PanelSectionRow>
-            <ToggleField label="XeSS badge" description="In your library and on a game's page, for games known to support XeSS. The list is updated once a week and is not complete." checked={!!state.badge}
+            <ToggleField label="XeSS badge" description="In your library and on a game's page, for games known to support XeSS. The list is updated once a week with data from PCGamingWiki. It is not complete." checked={!!state.badge}
               onChange={async (v) => { fail("XeSS badge", await setBadge(v)); refreshBadge(); await refresh(); }} />
           </PanelSectionRow>
           <PanelSectionRow><CollectionSwitch fail={fail} /></PanelSectionRow>
         </PanelSection>
       </>}
-      {tab === "driver" && <XessPanel />}
+      {tab === "system" && <>
+        {state.wake && (
+          <PanelSection title="Sleep">
+            <PanelSectionRow>
+              <ToggleField label="Wake with Bluetooth controller" checked={state.wake.on} disabled={!!state.wake.error && !state.wake.on}
+                description={state.wake.error ? `Not possible now: ${state.wake.error}.` : "Turn on a paired controller to wake the Atlas. Bluetooth controllers are turned off when it goes to sleep, or they would wake it right away."}
+                onChange={async (v) => { fail("Wake with controller", await setWake(v)); await refresh(); }} />
+            </PanelSectionRow>
+          </PanelSection>
+        )}
+        <XessPanel />
+      </>}
     </Focusable>
   );
 }
