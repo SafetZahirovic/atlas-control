@@ -28,15 +28,19 @@ def _show(name):
 
 
 # Levels as Steam numbers them, in MangoHud's own order. Level 1 only shows the frame rate.
-DETAILS = ["gpu_stats", "gpu_temp", "gpu_core_clock", "gpu_mem_clock", "gpu_power=0", _show("g"),
-           "cpu_stats", "cpu_temp", "cpu_mhz", "cpu_power=0", _show("c"), _show("p")]
+# Levels 3 and 4 have three columns. "exec" goes into the next free one, right-aligned in a space of four characters,
+# so it only fits a number. The row of the graphics has to be full before it: name, load, clock. No temperature, as
+# there is no sensor for it and MangoHud says 0. Then an empty first column, and the watts. The processor's clock is in
+# the second column of its second row, so its watts land in the third. "custom_text" starts a row of its own.
+DETAILS = ["gpu_stats", "gpu_core_clock", "gpu_mem_clock", "gpu_power=0", _show("n"), _show("g"),
+           "cpu_stats", "cpu_temp", "cpu_mhz", "cpu_power=0", _show("c"), "custom_text=Chip", _show("p")]
 # font_size_secondary is the size of added text only; MangoHud's numbers are 24. MangoHud puts a divider after
 # every item, so on level 2 the load and the watts are one item of ours: the only way to have none in between.
 LEVELS = {
     2: ["legacy_layout=0", "font_size_secondary=24", "horizontal", "hud_no_margin", "table_columns=20",
         "fps", "frametime=0", "frame_timing", _show("C"), _show("G"), "ram", "vram", "battery", "battery_watt", "battery_time"],
-    3: ["legacy_layout=0", "font_size_secondary=20", *DETAILS, "vram", "ram", "battery", "hdr", "fps", "frame_timing"],
-    4: ["legacy_layout=0", "font_size_secondary=20", *DETAILS, "core_load", "vram", "ram", "swap", "network", "battery", "hdr", "refresh_rate", "fps", "frame_timing"],
+    3: ["legacy_layout=0", "font_size_secondary=24", *DETAILS, "vram", "ram", "battery", "hdr", "fps", "frame_timing"],
+    4: ["legacy_layout=0", "font_size_secondary=24", *DETAILS, "core_load", "vram", "ram", "swap", "network", "battery", "hdr", "refresh_rate", "fps", "frame_timing"],
 }
 
 
@@ -155,6 +159,7 @@ class Overlay:
         os.chmod(RUN, 0o755)
         meters, last = self.meters(), {}
         processor, graphics = Load(), Graphics()
+        self._write("n", "")
         try:
             while True:
                 loads = {"core": processor.read(), "uncore": (graphics.read() or {}).get("busy")}
@@ -166,7 +171,7 @@ class Overlay:
                     if part in last and energy >= last[part][1]:  # it starts over now and then
                         watts = (energy - last[part][1]) / 1e6 / (now - last[part][0])
                         label = PARTS[part]
-                        self._write(label[0].lower() if part != "package-0" else "p", f"{label} {watts:.1f} W")
+                        self._write(label[0].lower() if part != "package-0" else "p", f"{watts:.1f}W")
                         if part != "package-0":
                             self._write(label[0], line(label, loads[part], watts))
                     last[part] = (now, energy)

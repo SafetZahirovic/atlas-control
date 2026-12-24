@@ -2,6 +2,10 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.28.7
+
+- Watts in the overlay: on level 3 and 4 the numbers are in line again, no longer cut off or on top of others. The graphics temperature is gone there, as it always said 0.
+
 ## 0.28.6
 
 - The plugin can be updated while Steam downloads. Before, it said "busy with a download with the screen off", even with the screen on.
