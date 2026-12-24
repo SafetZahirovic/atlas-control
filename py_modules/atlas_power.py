@@ -18,8 +18,9 @@ def fans(mode, override):
 
     Balance has the fastest fans. The firmware's own Turbo turned them no faster than Quiet: 3550 RPM at 70 C and 40 W,
     against 4450 in Balance, and the same on battery.
+    With your own curve this is what the fans go back to if the curve stops.
     """
-    return override if override != "auto" else "balance" if mode == "turbo" else "quiet"
+    return override if override not in ("auto", "curve") else "balance" if mode == "turbo" else "quiet"
 
 
 def charging():

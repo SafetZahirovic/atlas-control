@@ -15,10 +15,11 @@ interface Lights {
   enabled: boolean; effect: string; left: string; right: string; logo: string; second: string; brightness: number; logo_brightness: number; speed: number;
 }
 interface Result { ok: boolean; error: string | null; note?: string | null; }
+interface Curve { points: number[]; temps: number[]; least: number[]; start: number[]; missing: string | null; now: { temp: number; percent: number } | null; problem: string | null }
 interface State {
   lights_problem?: string | null;
   supported: boolean; mode?: string | null; fans?: (number | null)[]; temp?: number | null;
-  limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; away?: { quiet: boolean; freeze: boolean; now: boolean; problem: string | null }; badge?: boolean; picture?: PictureState; wake?: { on: boolean; error: string | null }; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
+  limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; curve?: Curve; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; away?: { quiet: boolean; freeze: boolean; now: boolean; problem: string | null }; badge?: boolean; picture?: PictureState; wake?: { on: boolean; error: string | null }; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
 }
 const getState = callable<[], State>("get_state");
 const setMode = callable<[string], Result>("set_mode");
@@ -32,6 +33,7 @@ const finishButtons = callable<[boolean], Result>("finish_buttons");
 const setCharge = callable<[number], Result>("set_charge");
 const setCustom = callable<[number, number, string], Result>("set_custom");
 const setFans = callable<[string], Result>("set_fans");
+const setCurve = callable<[number[]], Result>("set_curve");
 const removeSteamTdp = callable<[], Result>("remove_steam_tdp");
 const setOverlay = callable<[boolean], Result>("set_overlay");
 type Check = { system: string; file: string | null; checks: { name: string; ok: boolean; note: string }[] };
@@ -49,6 +51,7 @@ const setKeep = callable<[boolean], void>("set_keep");
 const stopFollow = callable<[], boolean>("stop_follow");
 
 const FANS = [{ data: "auto", label: "Automatic" }, { data: "quiet", label: "Quiet" }, { data: "balance", label: "Balance (fastest)" }];
+const OWN = { data: "curve", label: "Your own curve" };
 const SPEEDS = [{ data: "low", label: "Low (slow in games)" }, { data: "balanced", label: "Balanced" }, { data: "high", label: "High" }];
 const MODES = [
   { data: "ultra", label: "Ultra quiet (12 W)" }, { data: "quiet", label: "Quiet (15 W)" }, { data: "balanced", label: "Balanced (20 W)" },
@@ -1047,20 +1050,61 @@ function Custom({ saved, disabled, onSaved }: { saved: { watts: number; boost: n
   );
 }
 
-function Fans({ saved, disabled }: { saved: string; disabled: boolean }) {
+function Points({ curve }: { curve: Curve }) {
+  const [points, setPoints] = useState(curve.points);
+  const timer = useRef<number>();
+  const save = (next: number[]) => {
+    setPoints(next);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(async () => fail("Fan curve", await setCurve(next)), 500);
+  };
+  // The curve never falls: a point takes the ones after it up with it, and the ones before it down.
+  const change = (at: number, value: number) => save(points.map((p, i) => (i < at ? Math.min(p, value) : i > at ? Math.max(p, value) : value)));
+  return (
+    <>
+      {curve.temps.map((t, i) => (
+        <PanelSectionRow key={t}>
+          <SliderField label={`${i ? "At" : "Up to"} ${t} °C: ${points[i]} %`} value={points[i]} min={curve.least[i]} max={100} step={5} onChange={(v) => change(i, v)} />
+        </PanelSectionRow>
+      ))}
+      <PanelSectionRow>
+        <Press layout="below" description="At 95 °C the fans always run at full speed, whatever you choose." onClick={() => save(curve.start)}>Reset the curve</Press>
+      </PanelSectionRow>
+    </>
+  );
+}
+
+function Fans({ saved, curve, mode, disabled, refresh }: { saved: string; curve?: Curve; mode?: string | null; disabled: boolean; refresh: () => Promise<void> }) {
   const [value, setValue] = useState(saved);
   const timer = useRef<number>();
+  const waiting = useRef(false);
+  useEffect(() => { if (!waiting.current) setValue(saved); }, [saved]);  // the plugin turns a curve off that does not work
   const change = (fans: string) => {
     setValue(fans);
+    waiting.current = true;
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(async () => fail("Fans", await setFans(fans)), 500);
+    timer.current = window.setTimeout(() => {
+      const use = async () => { const done = await setFans(fans); fail("Fans", done); waiting.current = false; if (!done.ok) setValue(saved); await refresh(); };
+      const back = () => { waiting.current = false; setValue(saved); };
+      if (fans !== "curve" || saved === "curve") use();
+      else showModal(<ConfirmModal strTitle="Your own curve (experimental)" strOKButtonText="Use my curve" onOK={use} onCancel={back}
+        strDescription="Linux has no driver for these fans, so the plugin builds a small one on your device and loads it. It is new and has only been tried on one Atlas 8. If the device freezes, hold the power button to restart it: the curve is then off. If the plugin stops, the fans go back to automatic within 10 seconds." />);
+    }, 700);
   };
+  const choices = curve && (!curve.missing || saved === "curve") ? [...FANS, OWN] : FANS;
+  const about = value === "auto" ? "Quiet in every mode, except Turbo: that uses Balance, the fastest" : value === "curve" ? "Experimental. The fans follow the temperature the way you choose" : "Used in every mode, whichever you choose";
+  const now = !mode ? "Choose a power mode first" : curve?.now ? `${curve.now.temp} °C, fans at ${curve.now.percent} %` : "Starting";
   return (
-    <Accordion id="fans" label={`Fans: ${FANS.find((f) => f.data === value)?.label}`}>
+    <Accordion id="fans" label={`Fans: ${choices.find((f) => f.data === value)?.label ?? value}`}>
       <PanelSectionRow>
-        <Steps label="All modes" description={value === "auto" ? "Quiet in every mode, except Turbo: that uses Balance, the fastest" : "Used in every mode, whichever you choose"} selectedOption={value}
-          rgOptions={FANS} disabled={disabled} onChange={(o) => change(o.data)} />
+        <Steps label="All modes" description={about} selectedOption={value} rgOptions={choices} disabled={disabled} onChange={(o) => change(o.data)} />
       </PanelSectionRow>
+      {curve?.problem && <PanelSectionRow><Field label="The curve is not running" description={curve.problem} /></PanelSectionRow>}
+      {curve?.missing && <PanelSectionRow><Field label="No own curve here" description={curve.missing} /></PanelSectionRow>}
+      {curve && value === "curve" && saved === "curve" && <>
+        {!curve.problem && <PanelSectionRow><Field label="Now">{now}</Field></PanelSectionRow>}
+        <Points curve={curve} />
+      </>}
     </Accordion>
   );
 }
@@ -1119,7 +1163,7 @@ function Content() {
           <Steps rest label="Mode" description={state.away?.now ? "Ultra quiet now, in the main menu. This mode is for your games." : undefined} selectedOption={state.mode} rgOptions={modes} disabled={!!state.error || !!state.follow} onChange={(o) => choose(o.data)} />
         </PanelSectionRow>
         {mode === "custom" && state.custom && <Custom saved={state.custom} disabled={!!state.error || !!state.follow} onSaved={refresh} />}
-        {state.fan && <Fans saved={state.fan} disabled={!!state.error || !!state.follow} />}
+        {state.fan && <Fans saved={state.fan} curve={state.curve} mode={state.mode} refresh={refresh} disabled={!!state.error || !!state.follow} />}
         <PanelSectionRow>
           <ToggleField label="Keep this mode" description="Use it again after a restart" checked={!!state.keep}
             disabled={!!state.error || !!state.follow} onChange={async (v) => { await setKeep(v); await refresh(); }} />

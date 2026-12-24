@@ -25,6 +25,7 @@ import decky
 import atlas_ambient as ambient
 import atlas_away as away
 import atlas_buttons as buttons
+import atlas_curve as curve
 import atlas_feedback as feedback
 import atlas_lights as light
 import atlas_picture as picture
@@ -48,7 +49,7 @@ HID_ID = "00001025:0000174B"
 VENDOR, PRODUCT = "Acer", "Predator PA08-I51"
 # Measured by WSGM on this model: 35, 40 and 30 W. The numbers in Acer's own app are in another order.
 MODE_NUMBERS = {"balance": 0, "turbo": 1, "quiet": 2}
-FAN_CHOICES = ("auto", "quiet", "balance")
+FAN_CHOICES = ("auto", "quiet", "balance", "curve")
 MODES = tuple(power.MODES) + ("custom",)
 NAMES = {0: "balance", 1: "turbo", 2: "quiet", 3: "manual"}
 FANS = (4, 8)
@@ -404,7 +405,7 @@ class Plugin:
         self.update_lock, self.update_task, next_update = asyncio.Lock(), None, next_check
         self.original = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "original-lighting.bin")
         self.settings = {"keep": False, "mode": None, "lights": dict(DEFAULT_LIGHTS), "strength": None, "soft": 0, "overlay": False, "vrr": False, "screen_off": False, "home_quiet": False, "home_freeze": False, "badge": True, "collections": [], "auto_update": False, "bad_update": None, "picture": dict(picture.NEUTRAL), "picture_own": None, "picture_is_own": False, "wake": False, "buttons": None,
-                         "custom": {"watts": 15, "boost": 15, "speed": "balanced"}, "fan": "auto", "boot": None, "stock": None}
+                         "custom": {"watts": 15, "boost": 15, "speed": "balanced"}, "fan": "auto", "curve": list(curve.DEFAULT), "boot": None, "stock": None}
         self.meter, self.gpu = power.Meter(), power.Graphics()
         self.rumble_pad, self.softener, self.pad_strength = None, rumble.Softener(), 50
         self.supported = (read_text("/sys/class/dmi/id/sys_vendor") == VENDOR
@@ -423,6 +424,10 @@ class Plugin:
                 self.settings["fan"] = "balance"  # until 0.29.0; whoever chose it wanted the fastest
             if self.settings["fan"] not in FAN_CHOICES:
                 self.settings["fan"] = "auto"
+            try:
+                self.settings["curve"] = curve.clean(self.settings["curve"])
+            except (ValueError, TypeError):
+                self.settings["curve"] = list(curve.DEFAULT)
             if self.settings["mode"] == "balance":
                 self.settings["mode"] = "balanced"  # its name before 0.13
             self.settings["picture"] = picture.clean(self.settings["picture"])
@@ -436,6 +441,8 @@ class Plugin:
             screen.ScreenOff(power.charging), None, 0, None, False, False, False)
         self.button_watch = asyncio.create_task(self._watch_buttons())
         self.limit_watch = asyncio.create_task(self._watch_limits())
+        self.curve = curve.Curve(decky.DECKY_PLUGIN_SETTINGS_DIR, self._curve_points, cpu_temp, self._fan_speeds,
+                                 self._no_curve, decky.logger.info)
         self.vrr_lock, self.vrr_ready = asyncio.Lock(), False
         self.away_lock = asyncio.Lock()
         self.picture, self.picture_lock, self.picture_error = picture.Picture(decky.DECKY_USER), asyncio.Lock(), None
@@ -466,6 +473,7 @@ class Plugin:
             except Exception as e:
                 decky.logger.warning("game standing still: %s", e)
             self._follow_away()
+            self.curve.start()  # only now: it needs to know whether the main menu is shown
         shake = 5
         relight, asleep = 5, self._time_asleep()  # attempts left; the gamepad can appear late
         last_error = None
@@ -965,6 +973,7 @@ class Plugin:
 
     async def _unload(self):
         await self.away.stop()  # before anything else: a game must not stay frozen
+        await self.curve.stop()
         if self.screen_task and not self.screen_task.done():  # first: Decky does not wait long
             self.screen.stop = True
             await self.screen_task
@@ -1008,6 +1017,25 @@ class Plugin:
         if mode and self.settings["home_quiet"] and self.away.home and self._plan(mode)[0] > power.MODES["ultra"][0]:
             return "ultra"
         return mode
+
+    def _curve_points(self):
+        return self.settings["curve"] if self.supported and self.settings["fan"] == "curve" and self._active() else None
+
+    def _no_curve(self):
+        self.settings["fan"] = "auto"
+        self._save()
+
+    async def _fan_speeds(self):
+        def job():
+            out = []
+            for index in FANS:
+                try:
+                    out.append(self.ec.fan(index))
+                except Exception:
+                    out.append(None)
+            return out
+        async with self.lock:
+            return await asyncio.to_thread(job)
 
     def _follow_away(self):
         if self.settings["home_quiet"] or self.settings["home_freeze"]:
@@ -1139,7 +1167,7 @@ class Plugin:
         follow = await asyncio.to_thread(systemctl, "is-active", FOLLOW_SERVICE)
         state.update(supported=True, temp=cpu_temp(), keep=self.settings["keep"],
                      lights=self.settings["lights"], lights_problem=self.ambient.problem, rumble=self.pad_strength if self.settings["strength"] is None else self.settings["strength"], soft=self.settings["soft"], overlay=self.settings["overlay"], screen_off=self.settings["screen_off"], away={"quiet": self.settings["home_quiet"], "freeze": self.settings["home_freeze"], "now": self._active() != self._wanted(), "problem": self.away.problem}, badge=self.settings["badge"], picture={"values": self.settings["picture"], "own": self.settings["picture_own"], "is_own": self.settings["picture_is_own"], "filter": self.colour_filter, "error": self.picture_error}, vrr=await asyncio.to_thread(self._vrr), wake=await asyncio.to_thread(self._wake),
-                     limit=limit, boost=boost, charging=power.charging(), watts=await asyncio.to_thread(self.meter.watts), gpu=await asyncio.to_thread(self.gpu.read), custom=self.settings["custom"], fan=self.settings["fan"],
+                     limit=limit, boost=boost, charging=power.charging(), watts=await asyncio.to_thread(self.meter.watts), gpu=await asyncio.to_thread(self.gpu.read), custom=self.settings["custom"], fan=self.settings["fan"], curve={"points": self.settings["curve"], "temps": curve.TEMPS, "least": curve.LEAST, "start": curve.DEFAULT, "missing": curve.missing(), "now": self.curve.now, "problem": self.curve.problem},
                      steam_tdp=await asyncio.to_thread(power.steam_tdp),
                      follow=follow.stdout.strip() == "active")
         return state
@@ -1399,7 +1427,11 @@ class Plugin:
             system.need(system.has("mangoapp"), "no MangoHud overlay (mangoapp)")
             system.need(self.overlay.meters(), "power meters not found")
 
-        jobs = (("Power modes", self.ec.mode), ("Fan speeds", fans), ("Power limit", limits), ("Charge limit", lambda: f"{self.ec.charge_limit()} %"),
+        def own_curve():
+            why = curve.missing()
+            system.need(not why, why)
+
+        jobs = (("Power modes", self.ec.mode), ("Fan speeds", fans), ("Own fan curve", own_curve), ("Power limit", limits), ("Charge limit", lambda: f"{self.ec.charge_limit()} %"),
                 ("Joystick lights", rings), ("Logo light", logo), ("Ambilight", lambda: ambient.possible() and None), ("Vibration strength", motors),
                 ("Vibration device", lambda: system.need(rumble.find_pad(), "gamepad not found") and None),
                 ("Button remapping", lambda: buttons.device() and None), ("Watts in the overlay", overlay),
@@ -1509,8 +1541,11 @@ class Plugin:
         """One choice for all modes, or "auto"."""
         if not self.supported or fans not in FAN_CHOICES:
             return {"ok": False, "error": "not supported"}
+        if fans == "curve" and (why := curve.missing()):
+            return {"ok": False, "error": why}
         async with self.lock:
             self.settings["fan"] = fans
+            self.curve.again()
             self._save()
             try:
                 if mode := self._active():
@@ -1518,6 +1553,16 @@ class Plugin:
             except Exception as e:
                 decky.logger.error("set_fans %s: %s", fans, e)
                 return {"ok": False, "error": str(e)}
+        await self.curve.follow()
+        return {"ok": True, "error": None}
+
+    async def set_curve(self, points):
+        """Fan speed in percent at 50, 65, 80 and 90 degrees."""
+        try:
+            self.settings["curve"] = curve.clean(points)
+        except (ValueError, TypeError) as e:
+            return {"ok": False, "error": str(e)}
+        self._save()
         return {"ok": True, "error": None}
 
     async def remove_steam_tdp(self):

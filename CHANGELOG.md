@@ -2,6 +2,12 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.30.0
+
+- New in Power, under Fans: **Your own curve** (experimental). Choose the fan speed at 50, 65, 80 and 90 °C. Linux has no driver for the fans of the Atlas 8, so the plugin builds a small one on your device and loads it. Off by default.
+- It keeps itself safe: at 95 °C the fans always run at full speed, they go back to automatic within 10 seconds if the plugin stops, and also before sleep. If the device stops while the driver is new, the curve is off after the restart.
+- It needs Secure Boot to be off and has only been tried on Bazzite. Where it cannot work, the panel says why.
+
 ## 0.29.1
 
 - Fans: the Turbo power mode now gets the fastest fans. The Atlas's own Turbo setting turned them no faster than Quiet, while Balance is about 25 % faster. So Automatic uses Balance in Turbo, and the Turbo choice for the fans is gone. If you had chosen it, you now have Balance.
