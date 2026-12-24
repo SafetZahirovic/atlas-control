@@ -19,7 +19,7 @@ interface Curve { points: number[]; temps: number[]; least: number[]; start: num
 interface State {
   lights_problem?: string | null;
   supported: boolean; mode?: string | null; fans?: (number | null)[]; temp?: number | null;
-  limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; curve?: Curve; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; cpu_boost?: { choice: string; error: string | null }; away?: { quiet: boolean; freeze: boolean; now: boolean; problem: string | null }; badge?: boolean; picture?: PictureState; wake?: { on: boolean; error: string | null }; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
+  limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; curve?: Curve; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; dock?: DockState; cpu_boost?: { choice: string; error: string | null }; away?: { quiet: boolean; freeze: boolean; now: boolean; problem: string | null }; badge?: boolean; picture?: PictureState; wake?: { on: boolean; error: string | null }; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
 }
 const getState = callable<[], State>("get_state");
 const setMode = callable<[string], Result>("set_mode");
@@ -48,6 +48,15 @@ const CPU_BOOST_TEXT: Record<string, string> = {
   off: "Coolest. The processor stays at 1.5 to 1.9 GHz in every mode, and many games run slower.",
   capped: "Cooler. The fastest cores stop at 3.1 GHz in every mode. Games that need a lot of the processor can run slower.",
   on: "Normal. Up to 4.7 GHz for short moments, which can cause heat peaks.",
+};
+interface DockState { games: boolean; lines: number; mode: string | null; skip: number[]; docked: boolean; last: { app: number; ok: boolean | null; note: string } | null; error: string | null; anticheat: string; game: { app: number; guard: string | null } | null }
+const setDock = callable<[Partial<DockState>], Result>("set_dock");
+const DOCK_LINES = [{ data: 1080, label: "1080p" }, { data: 1440, label: "1440p" }, { data: 2160, label: "4K" }, { data: 0, label: "Native" }];
+const GUARDED = [{ data: "off", label: "Left alone" }, { data: "screen", label: "Screen only" }, { data: "all", label: "On, at your own risk" }];
+const GUARDED_TEXT: Record<string, string> = {
+  off: "They keep the resolution they started with. Restart the game after docking to get the right one.",
+  screen: "Changes only the screen around the game. Nothing runs inside it. You may have to choose the resolution in the game, and it does not work in every game.",
+  all: "Works as in other games, with a small program next to the game. Anti-cheat could react to that.",
 };
 const setHomeFreeze = callable<[boolean], Result>("set_home_freeze");
 const setScreenOff = callable<[boolean], Result>("set_screen_off");
@@ -472,6 +481,43 @@ function MainMenu({ away, mode, refresh }: { away: NonNullable<State["away"]>; m
           description="The game stands still while you are in Steam's menus and goes on when you return. Not for online games: they lose the connection." />
       </PanelSectionRow>
       {(away.quiet || away.freeze) && away.problem && <PanelSectionRow><Field label="Not working now" description={away.problem} /></PanelSectionRow>}
+    </PanelSection>
+  );
+}
+
+function Docked({ dock, mode, refresh }: { dock: DockState; mode?: string | null; refresh: () => Promise<void> }) {
+  const change = async (part: Partial<DockState>) => { fail("Docked mode", await setDock(part)); await refresh(); };
+  const game = Router.MainRunningApp as any, app = Number(game?.appid ?? 0), off = dock.skip.includes(app), name = game?.display_name ?? "This game";
+  const guard = dock.game?.app === app ? dock.game.guard : null;
+  const ask = () => { showModal(<ConfirmModal strTitle="Use it at your own risk?" strOKButtonText="Turn on" onOK={() => change({ anticheat: "all" })}
+    strDescription="This is for every game with anti-cheat, and for games the plugin does not know. To change the resolution, a small program runs in the game's Proton for a moment. It does not touch the game's files or memory, but anti-cheat could still see it as cheating. The game could close, or your account could be banned. Nobody knows how each anti-cheat reacts." />); };
+  const modes = [{ data: null, label: "Same as handheld" }, ...MODES.filter((m) => m.data !== "custom")];
+  return (
+    <PanelSection title="Docked">
+      <PanelSectionRow>
+        <ToggleField label="Games follow the screen" checked={dock.games} disabled={!!dock.error && !dock.games} onChange={(games) => change({ games })}
+          description={dock.error ? `Not available: ${dock.error}` : "A running game takes the resolution of your TV or monitor, and goes back when you unplug it. No restart needed. Set the game to borderless. Not every game follows, so save first."} />
+      </PanelSectionRow>
+      {dock.games && <>
+        <PanelSectionRow>
+          <Steps rest label="Highest resolution" selectedOption={dock.lines} rgOptions={DOCK_LINES} onChange={(o) => change({ lines: o.data })}
+            description={dock.lines ? `For games on a TV or monitor. The picture is enlarged to fit a bigger one.${dock.lines === 2160 ? " 4K is too much for many games." : ""}` : "Games get the resolution that Steam uses on this screen. Steam remembers it for each screen, in Settings > Display."} />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <Steps rest label="Games with anti-cheat" selectedOption={dock.anticheat} rgOptions={GUARDED} onChange={(o) => o.data === "all" && dock.anticheat !== "all" ? ask() : change({ anticheat: o.data })}
+            description={`${GUARDED_TEXT[dock.anticheat]}${guard && dock.anticheat !== "off" && dock.last?.app === app ? ` ${name}, last time: ${dock.last.note}` : ""}`} />
+        </PanelSectionRow>
+        {app > 0 && !guard && (
+          <PanelSectionRow>
+            <ToggleField label={`${name} follows`} checked={!off} onChange={(on) => change({ skip: on ? dock.skip.filter((a) => a !== app) : [...dock.skip, app] })}
+              description={dock.last?.app === app ? `Last time: ${dock.last.note}` : "Turn it off if the picture is wrong after docking. The plugin does not find every anti-cheat, so turn it off for other online games."} />
+          </PanelSectionRow>
+        )}
+      </>}
+      <PanelSectionRow>
+        <Steps rest label="Power when docked" selectedOption={dock.mode} rgOptions={modes} disabled={!mode} onChange={(o) => change({ mode: o.data })}
+          description={!mode ? "Choose a power mode in Power first. It is used in handheld." : dock.docked ? "In use now." : undefined} />
+      </PanelSectionRow>
     </PanelSection>
   );
 }
@@ -1197,7 +1243,7 @@ function Content() {
       {tab === "power" && <>
       <PanelSection title="Power mode">
         <PanelSectionRow>
-          <Steps rest label="Mode" description={state.away?.now ? "Ultra quiet now, in the main menu. This mode is for your games." : undefined} selectedOption={state.mode} rgOptions={modes} disabled={!!state.error || !!state.follow} onChange={(o) => choose(o.data)} />
+          <Steps rest label="Mode" description={state.away?.now ? "Ultra quiet now, in the main menu. This mode is for your games." : state.dock?.docked && state.dock.mode ? `Docked now, with ${MODES.find((m) => m.data === state.dock?.mode)?.label}. This mode is for handheld.` : undefined} selectedOption={state.mode} rgOptions={modes} disabled={!!state.error || !!state.follow} onChange={(o) => choose(o.data)} />
         </PanelSectionRow>
         {mode === "custom" && state.custom && <Custom saved={state.custom} disabled={!!state.error || !!state.follow} onSaved={refresh} />}
         {state.fan && <Fans saved={state.fan} curve={state.curve} mode={state.mode} refresh={refresh} disabled={!!state.error || !!state.follow} />}
@@ -1258,6 +1304,7 @@ function Content() {
       <SystemCheck />
       </>}
       {tab === "screen" && <>
+        {state.dock && <Docked dock={state.dock} mode={state.mode} refresh={refresh} />}
         {state.picture && <Picture state={state.picture} Press={Press} Steps={Steps} fail={fail} />}
         {state.vrr && <Screen vrr={state.vrr} refresh={refresh} />}
       </>}

@@ -2,6 +2,14 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.34.7
+
+- New in Screen: **Docked**. A running game can follow the screen when you plug in a TV or monitor, and go back when you unplug it, without a restart. You choose the highest resolution (1080p, 1440p, 4K, or Native: the one Steam uses on that screen), and can turn it off per game. Off by default. New and needs testers: tried with a 1440p monitor in a few games in borderless (Witchfire, No Rest for the Wicked, ARC Raiders), not with a TV or in 4K. Not every game follows, so save first, and wait about 20 seconds between docking and undocking.
+- **Power when docked:** another power mode while a TV or monitor is connected. Your own mode is back in handheld.
+- Games with anti-cheat are left alone if the plugin finds it. You can choose *Screen only* instead, which runs nothing inside the game, or turn it on completely **at your own risk**: anti-cheat could react, and your account could be banned. It does not find every anti-cheat, so turn Docked off yourself for other online games.
+- Ambilight lets go of the screen more carefully. Gamescope crashed once while Ambilight stopped, and that closes the game. The mistake is in Gamescope, so this makes it less likely, not impossible.
+- When you update, restart or remove the plugin, it now puts back what it changed. A mistake in Decky stopped it from doing that, and it was closed by force after 5 seconds.
+
 ## 0.33.0
 
 - New in Power: **CPU boost**, with three choices. *On* is as before, up to 4.7 GHz. *Capped* stops the fastest cores at 3.1 GHz: in a short test at 12 W with two busy cores it peaked at 70 °C, against 87 °C at 3.4 GHz, and did about 8 % less work. *Off* is the same as turning boost off in Linux: 1.5 to 1.9 GHz, coolest, but many games run slower. Not measured in games yet.

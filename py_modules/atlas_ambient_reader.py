@@ -16,6 +16,7 @@ import time
 NAME = "atlas-lights"
 GAP, COLUMNS, ROWS = 0.08, 32, 20  # 12 times a second
 BUSY, FAILED = 3, 4
+HOLD = 0.3
 # Which light shows which part of the screen: the left ring has the left half. LibHandheld measured where they sit.
 ZONES = (6, 5, 1, 0), (7, 4, 2, 3)
 
@@ -130,6 +131,7 @@ class Reader:
             got.append(buffer)
         if not got:
             return
+        reading.set()
         try:
             data = C.cast(got[-1], C.POINTER(C.POINTER(Buffer)))[0].contents.datas[0]
             offset, size, stride, _flags = data.chunk.contents
@@ -139,8 +141,9 @@ class Reader:
                     self.target = zones((C.c_char * (stride * height)).from_address(data.data + offset), stride, width, height)
         finally:
             time.sleep(GAP)  # without free buffers Gamescope copies nothing. Pausing the stream instead can stall it for good
-            for buffer in got:
-                self.pw.pw_stream_queue_buffer(self.stream, buffer)
+            if not leaving.is_set():
+                for buffer in got:
+                    self.pw.pw_stream_queue_buffer(self.stream, buffer)
 
     def tell(self):
         """Follows softly, also when the picture stands still and Gamescope sends nothing new."""
@@ -183,11 +186,17 @@ def log_of_gamescope(level):
 
 
 quiet = threading.Lock()
+reading, leaving = threading.Event(), threading.Event()
 
 
 def end(code, why=""):
     if not quiet.acquire(blocking=False):  # another thread is ending already
         time.sleep(10)
+    # Gamescope 3.17.2 can crash if the reader goes while it draws a picture for it (paint_pipewire), and the game with it.
+    # So keep every picture first: without a free buffer it draws none.
+    leaving.set()
+    if reading.is_set():
+        time.sleep(HOLD)
     log_of_gamescope("info")
     if why:
         print(why, file=sys.stderr, flush=True)

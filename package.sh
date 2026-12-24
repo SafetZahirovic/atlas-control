@@ -15,7 +15,7 @@ plugin="$work/Atlas Control"
 mkdir -p "$plugin/dist" "$plugin/py_modules"
 cp LICENSE LICENSE-LibHandheld.txt README.md main.py package.json plugin.json xess-games.json "$plugin/"
 cp dist/index.js "$plugin/dist/"
-cp py_modules/*.py py_modules/atlas-live.asi py_modules/atlas_fan.c "$plugin/py_modules/"
+cp py_modules/*.py py_modules/atlas-live.asi py_modules/atlas-fit.exe py_modules/atlas_fan.c "$plugin/py_modules/"
 
 (cd "$work" && zip -X -q -r new.zip "Atlas Control")
 mv "$work/new.zip" "$zip"

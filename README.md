@@ -18,6 +18,7 @@ Everything is in Steam's quick access menu, in five tabs. Switch between them wi
 - **Custom mode:** a steady limit (P1) of 8-40 W, short bursts (P2) up to 65 W, and low, balanced or high processor speed
 - **Fans:** Automatic, Quiet or Balance (the fastest), used in every power mode. Or **your own curve** (experimental): choose the fan speed at four temperatures. The plugin builds a small driver for it on your device. Needs Secure Boot to be off and has only been tried on Bazzite
 - **Keep this mode:** uses the same mode again after a restart
+- **Docked**, off by default: a running game takes the resolution of your TV or monitor, up to a limit you choose, and goes back in handheld. No restart needed. Also a separate power mode while docked. Works in borderless, and not in every game. Games with anti-cheat are left alone if the plugin finds it, unless you turn it on at your own risk
 - **CPU boost:** on, capped at 3.1 GHz to lower heat peaks, or completely off (1.5 to 1.9 GHz)
 - **Ultra quiet in the main menu**, off by default: 12 W while you are in Steam's menus, also with a game in the background. Your own mode is back as soon as you return to the game
 - **Freeze the game in the main menu**, off by default: the game stands still until you return. Not for online games, as they lose the connection
@@ -92,6 +93,7 @@ Download mode, before the screen goes dark and when you press the power button a
 | Button remapping | Works | Needs InputPlumber to handle the Atlas 8 | Needs InputPlumber to handle the Atlas 8 |
 | Watts in the overlay | Works | Expected | Expected |
 | Ultra quiet and frozen games in the main menu | New, needs testers | Not tried yet | Not tried yet |
+| Docked mode | New, needs testers | Not tried yet | Not tried yet |
 | VRR from 28 Hz | New, needs testers | Not available | Not available |
 | Picture | New, needs testers | Not tried yet | Not tried yet |
 | Wake with a Bluetooth controller | New, needs testers | Not tried yet | Not tried yet |
@@ -152,6 +154,8 @@ x86_64-w64-mingw32-gcc -Os -shared -s -static-libgcc -o py_modules/atlas-live.as
 ```
 
 It sets the same values as OptiScaler's own menu, and does nothing unless every known default value is where it should be.
+
+The helper that tells a running game about a new resolution (`py_modules/atlas-fit.exe`) is built with `./dock/build.sh`, which needs clang and Python. It runs in the game's own Wine and does not touch the game's files or memory.
 
 ## Release
 
