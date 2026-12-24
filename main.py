@@ -405,9 +405,9 @@ class Plugin:
         self.updater = Updater(decky.DECKY_USER, os.path.dirname(os.path.abspath(__file__)))
         self.update_lock, self.update_task, next_update = asyncio.Lock(), None, next_check
         self.original = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "original-lighting.bin")
-        self.settings = {"keep": False, "mode": None, "lights": dict(DEFAULT_LIGHTS), "strength": None, "soft": 0, "overlay": False, "vrr": False, "screen_off": False, "home_quiet": False, "home_freeze": False, "badge": True, "collections": [], "auto_update": False, "bad_update": None, "picture": dict(picture.NEUTRAL), "picture_own": None, "picture_is_own": False, "wake": False, "buttons": None,
+        self.settings = {"keep": False, "mode": None, "lights": dict(DEFAULT_LIGHTS), "strength": None, "soft": 0, "overlay": False, "vrr": False, "screen_off": False, "home_quiet": False, "cpu_boost": "on", "home_freeze": False, "badge": True, "collections": [], "auto_update": False, "bad_update": None, "picture": dict(picture.NEUTRAL), "picture_own": None, "picture_is_own": False, "wake": False, "buttons": None,
                          "custom": {"watts": 15, "boost": 15, "speed": "balanced"}, "fan": "auto", "curve": list(curve.DEFAULT), "boot": None, "stock": None}
-        self.meter, self.gpu = power.Meter(), power.Graphics()
+        self.meter, self.gpu, self.boost_error = power.Meter(), power.Graphics(), None
         self.rumble_pad, self.softener, self.pad_strength = None, rumble.Softener(), 50
         self.supported = (read_text("/sys/class/dmi/id/sys_vendor") == VENDOR
                           and read_text("/sys/class/dmi/id/product_name") == PRODUCT)
@@ -415,6 +415,8 @@ class Plugin:
             with open(self.path) as f:
                 stored = json.load(f)
             lights = self._clean_lights(stored.pop("lights", {}))
+            if stored.pop("cool", False):
+                stored.setdefault("cpu_boost", "capped")  # a switch in the test version 0.32
             self.settings.update(stored, lights=lights)
             self.settings.pop("rumble", None)  # before 0.14 this only scaled what Linux sends, which could not be felt
             if self.settings["strength"] is not None:
@@ -434,6 +436,8 @@ class Plugin:
             self.settings["picture"] = picture.clean(self.settings["picture"])
             if self.settings["picture_own"] is not None:
                 self.settings["picture_own"] = picture.clean(self.settings["picture_own"])
+            if self.settings["cpu_boost"] not in power.BOOSTS:
+                self.settings["cpu_boost"] = "on"
             if self.settings["soft"] not in rumble.BURSTS:
                 self.settings["soft"] = 0
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -991,6 +995,11 @@ class Plugin:
     async def _unload(self):
         await self.away.stop()  # before anything else: a game must not stay frozen
         await self.curve.stop()
+        if self.supported and self.settings["cpu_boost"] != "on":  # without the plugin there is no way to change it back
+            try:
+                await asyncio.to_thread(power.set_boost, "on")
+            except Exception as e:
+                decky.logger.warning("CPU boost: %s", e)
         if self.screen_task and not self.screen_task.done():  # first: Decky does not wait long
             self.screen.stop = True
             await self.screen_task
@@ -1089,6 +1098,34 @@ class Plugin:
         async with self.lock:
             if mode := self._active():
                 await asyncio.to_thread(self._use, mode)
+            else:
+                await asyncio.to_thread(self._keep_boost)
+
+    def _keep_boost(self):
+        choice = self.settings["cpu_boost"]
+        if not self.supported or choice == "on":
+            return
+        try:
+            power.set_boost(choice)
+            self.boost_error = None
+        except (OSError, ValueError, RuntimeError) as e:  # not a reason to refuse the power mode
+            if str(e) != self.boost_error:
+                decky.logger.warning("CPU boost: %s", e)
+            self.boost_error = str(e)
+
+    async def set_cpu_boost(self, choice):
+        if not self.supported or choice not in power.BOOSTS:
+            return {"ok": False, "error": "not supported"}
+        async with self.lock:
+            try:
+                await asyncio.to_thread(power.set_boost, choice)
+            except Exception as e:
+                decky.logger.error("set_cpu_boost: %s", e)
+                await asyncio.to_thread(self._keep_boost)  # back to the one before
+                return {"ok": False, "error": str(e)}
+            self.settings["cpu_boost"], self.boost_error = choice, None
+            self._save()
+        return {"ok": True, "error": None}
 
     async def _watch_limits(self):
         """The firmware writes its own power limits a moment after a mode, charger or fan change."""
@@ -1137,7 +1174,8 @@ class Plugin:
             # The firmware sets its own limits again at every start; this is what an uninstall goes back to.
             self.settings["stock"] = {"boot": self._boot(), "limits": list(power.limits())}
             self._save()
-        power.set_speed(speed)
+        power.set_speed(speed, self.settings["cpu_boost"] != "off")
+        self._keep_boost()
         if self.ec.mode() != fans:
             self.ec.set_mode(fans)
         self._set_limits(mode)  # last, because the steps before can change them
@@ -1184,7 +1222,7 @@ class Plugin:
         state["mode"] = None if state["error"] else self._wanted()
         follow = await asyncio.to_thread(systemctl, "is-active", FOLLOW_SERVICE)
         state.update(supported=True, temp=cpu_temp(), keep=self.settings["keep"],
-                     lights=self.settings["lights"], lights_problem=self.ambient.problem, rumble=self.pad_strength if self.settings["strength"] is None else self.settings["strength"], soft=self.settings["soft"], overlay=self.settings["overlay"], screen_off=self.settings["screen_off"], away={"quiet": self.settings["home_quiet"], "freeze": self.settings["home_freeze"], "now": self._active() != self._wanted(), "problem": self.away.problem}, badge=self.settings["badge"], picture={"values": self.settings["picture"], "own": self.settings["picture_own"], "is_own": self.settings["picture_is_own"], "filter": self.colour_filter, "error": self.picture_error}, vrr=await asyncio.to_thread(self._vrr), wake=await asyncio.to_thread(self._wake),
+                     lights=self.settings["lights"], lights_problem=self.ambient.problem, rumble=self.pad_strength if self.settings["strength"] is None else self.settings["strength"], soft=self.settings["soft"], overlay=self.settings["overlay"], screen_off=self.settings["screen_off"], cpu_boost={"choice": self.settings["cpu_boost"], "error": power.boost_problem() or self.boost_error}, away={"quiet": self.settings["home_quiet"], "freeze": self.settings["home_freeze"], "now": self._active() != self._wanted(), "problem": self.away.problem}, badge=self.settings["badge"], picture={"values": self.settings["picture"], "own": self.settings["picture_own"], "is_own": self.settings["picture_is_own"], "filter": self.colour_filter, "error": self.picture_error}, vrr=await asyncio.to_thread(self._vrr), wake=await asyncio.to_thread(self._wake),
                      limit=limit, boost=boost, charging=power.charging(), watts=await asyncio.to_thread(self.meter.watts), gpu=await asyncio.to_thread(self.gpu.read), custom=self.settings["custom"], fan=self.settings["fan"], curve={"points": self.settings["curve"], "temps": curve.TEMPS, "least": curve.LEAST, "start": curve.DEFAULT, "missing": curve.missing(), "now": self.curve.now, "problem": self.curve.problem},
                      steam_tdp=await asyncio.to_thread(power.steam_tdp),
                      follow=follow.stdout.strip() == "active")
@@ -1449,7 +1487,7 @@ class Plugin:
             why = curve.missing()
             system.need(not why, why)
 
-        jobs = (("Power modes", self.ec.mode), ("Fan speeds", fans), ("Own fan curve", own_curve), ("Power limit", limits), ("Charge limit", lambda: f"{self.ec.charge_limit()} %"),
+        jobs = (("Power modes", self.ec.mode), ("Fan speeds", fans), ("Own fan curve", own_curve), ("Power limit", limits), ("CPU boost", lambda: system.need(not power.boost_problem(), power.boost_problem()) and None), ("Charge limit", lambda: f"{self.ec.charge_limit()} %"),
                 ("Joystick lights", rings), ("Logo light", logo), ("Ambilight", lambda: ambient.possible() and None), ("Vibration strength", motors),
                 ("Vibration device", lambda: system.need(rumble.find_pad(), "gamepad not found") and None),
                 ("Button remapping", lambda: buttons.device() and None), ("Watts in the overlay", overlay),

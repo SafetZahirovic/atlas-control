@@ -104,6 +104,10 @@ SPEEDS = {"low": ("power-saver", "power"), "balanced": ("balanced", "balance_per
 SERVICES = ("org.freedesktop.UPower.PowerProfiles", "net.hadess.PowerProfiles")  # new and old name
 
 
+def no_turbo():
+    return f"{CPU}/intel_pstate/no_turbo"
+
+
 def _write(path, value):
     try:
         with open(path, "w") as f:
@@ -112,19 +116,21 @@ def _write(path, value):
         pass  # speed_ok decides whether it worked
 
 
-def speed_ok(level):
-    """The low-power profile turns turbo off, which holds the processor at 1.5-1.9 GHz and games with it."""
+def speed_ok(level, boost=True):
+    """The low-power profile turns boost off, which holds the processor at 1.5-1.9 GHz and games with it.
+    boost: False if the user wants it off"""
     preferences = {read(p) for p in glob.glob(f"{CPU}/cpu[0-9]*/cpufreq/energy_performance_preference")} - {None}
-    turbo_off = read(f"{CPU}/intel_pstate/no_turbo") == "1"
+    turbo_off = boost and read(no_turbo()) == "1"
     if level == "low":
         return preferences <= {"power"}
     if turbo_off or "power" in preferences or read(PLATFORM) == "low-power":
         return False
-    return level != "high" or preferences <= {"performance"}
+    # Turbo's setting must not stay behind in the other modes: it keeps the processor hot.
+    return preferences <= {"performance"} if level == "high" else "performance" not in preferences
 
 
-def set_speed(level):
-    if speed_ok(level):
+def set_speed(level, boost=True):
+    if speed_ok(level, boost):
         return
     profile, preference = SPEEDS[level]
     for service in SERVICES:  # ask the system's own power service first, so it agrees
@@ -133,18 +139,104 @@ def set_speed(level):
         if done.returncode == 0:
             break
     for _ in range(10):
-        if speed_ok(level):
+        if speed_ok(level, boost):
             return
         time.sleep(0.2)
-    if level != "low":
-        _write(f"{CPU}/intel_pstate/no_turbo", "0")
+    if level != "low" and boost:
+        _write(no_turbo(), "0")
     platform = {"low": "low-power", "balanced": "balanced", "high": "performance"}[level]
     if platform in (read(PLATFORM + "_choices") or "").split() and read(PLATFORM) != platform:
         _write(PLATFORM, platform)
+    if level != "high":  # the "performance" governor refuses any other preference
+        for path in glob.glob(f"{CPU}/cpu[0-9]*/cpufreq/scaling_governor"):
+            if read(path) == "performance":
+                _write(path, "powersave")
+        if read(f"{CPU}/intel_pstate/min_perf_pct") == "100":
+            _write(f"{CPU}/intel_pstate/min_perf_pct", "0")  # Linux raises it to the lowest possible
     for path in glob.glob(f"{CPU}/cpu[0-9]*/cpufreq/energy_performance_preference"):
         _write(path, preference)
-    if not speed_ok(level):
+    if not speed_ok(level, boost):
         raise RuntimeError("the processor speed could not be changed")
+
+
+# ---- boost ------------------------------------------------------------------
+BOOSTS = ("on", "capped", "off")
+CAP = 3_100_000  # kHz. Measured at 12 W with two busy cores: peak 70 C, against 87 C at 3.4 GHz, for 8 % less work
+STEP = 50_000  # Linux stores steps
+
+
+def _soon(done):
+    """Linux changes the speeds a moment after the writing."""
+    for _ in range(20):
+        if done():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def _tops():
+    """-> [(file with the highest speed allowed, highest speed possible)] of the cores that can go above CAP"""
+    found = []
+    for path in glob.glob(f"{CPU}/cpufreq/policy[0-9]*/scaling_max_freq"):
+        most = int(read(os.path.join(os.path.dirname(path), "cpuinfo_max_freq")) or 0)
+        if most > CAP:
+            found.append((path, most))
+    return found
+
+
+def _set_top(path, speed):
+    with open(path, "w") as f:
+        f.write(str(speed))
+
+
+def _cap():
+    def high(path):
+        return int(read(path) or 0) > CAP + STEP
+
+    changed = [(path, most) for path, most in _tops() if high(path)]
+    try:
+        for path, _ in changed:
+            _set_top(path, CAP)
+        if not _soon(lambda: not any(high(path) for path, _ in changed)):
+            raise RuntimeError("the processor kept its top speed")
+    except (OSError, RuntimeError):
+        for path, most in changed:
+            _set_top(path, most)
+        raise
+
+
+def _uncap():
+    """A lower limit from somebody else stays."""
+    for path, most in _tops():
+        if abs(int(read(path) or 0) - CAP) <= STEP:
+            _set_top(path, most)
+
+
+def _no_turbo(value):
+    if read(no_turbo()) != value:
+        with open(no_turbo(), "w") as f:
+            f.write(value)
+        if not _soon(lambda: read(no_turbo()) == value):
+            raise RuntimeError("the processor kept its boost setting")
+
+
+def set_boost(choice):
+    """on: up to 4.7 GHz. capped: up to CAP. off: only the base speed, 1.5-1.9 GHz."""
+    if choice == "off":
+        _uncap()  # first: without boost Linux does not tell the highest speeds
+        return _no_turbo("1")
+    if read(no_turbo()) == "1":
+        if speed_ok("low") or read(PLATFORM) == "low-power":
+            return  # the low speed itself keeps boost off
+        _no_turbo("0")
+    _soon(_tops)  # right after boost was off, the highest speeds are not there yet
+    _cap() if choice == "capped" else _uncap()
+
+
+def boost_problem():
+    if read(no_turbo()) is None:
+        return "this Linux can't change the processor's boost"
+    return None if read(no_turbo()) == "1" or _tops() else "this processor's top speed can't be changed"
 
 
 class Graphics:

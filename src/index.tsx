@@ -19,7 +19,7 @@ interface Curve { points: number[]; temps: number[]; least: number[]; start: num
 interface State {
   lights_problem?: string | null;
   supported: boolean; mode?: string | null; fans?: (number | null)[]; temp?: number | null;
-  limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; curve?: Curve; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; away?: { quiet: boolean; freeze: boolean; now: boolean; problem: string | null }; badge?: boolean; picture?: PictureState; wake?: { on: boolean; error: string | null }; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
+  limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; curve?: Curve; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; cpu_boost?: { choice: string; error: string | null }; away?: { quiet: boolean; freeze: boolean; now: boolean; problem: string | null }; badge?: boolean; picture?: PictureState; wake?: { on: boolean; error: string | null }; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
 }
 const getState = callable<[], State>("get_state");
 const setMode = callable<[string], Result>("set_mode");
@@ -42,6 +42,13 @@ const setVrr = callable<[boolean], Result>("set_vrr");
 const setWake = callable<[boolean], Result>("set_wake");
 const setBadge = callable<[boolean], Result>("set_badge");
 const setHomeQuiet = callable<[boolean], Result>("set_home_quiet");
+const setCpuBoost = callable<[string], Result>("set_cpu_boost");
+const CPU_BOOSTS = [{ data: "off", label: "Off" }, { data: "capped", label: "Capped" }, { data: "on", label: "On" }];
+const CPU_BOOST_TEXT: Record<string, string> = {
+  off: "Coolest. The processor stays at 1.5 to 1.9 GHz in every mode, and many games run slower.",
+  capped: "Cooler. The fastest cores stop at 3.1 GHz in every mode. Games that need a lot of the processor can run slower.",
+  on: "Normal. Up to 4.7 GHz for short moments, which can cause heat peaks.",
+};
 const setHomeFreeze = callable<[boolean], Result>("set_home_freeze");
 const setScreenOff = callable<[boolean], Result>("set_screen_off");
 const screenOffNews = callable<[boolean], void>("screen_off_news");
@@ -1217,6 +1224,12 @@ function Content() {
                   if (alive.current && r.ok) setRemoved(true);
                 } finally { if (alive.current) setRemoving(false); }
               }}>{state.steam_tdp ? "Remove Steam's TDP slider" : "Steam's TDP slider removed"}</Press>
+          </PanelSectionRow>
+        )}
+        {state.cpu_boost && (
+          <PanelSectionRow>
+            <Steps rest label="CPU boost" selectedOption={state.cpu_boost.choice} rgOptions={CPU_BOOSTS} onChange={async (o) => { fail("CPU boost", await setCpuBoost(o.data)); await refresh(); }}
+              description={state.cpu_boost.error ? `Not working: ${state.cpu_boost.error}` : CPU_BOOST_TEXT[state.cpu_boost.choice]} />
           </PanelSectionRow>
         )}
         {state.error && <PanelSectionRow><Field label="Controller error" description={state.error} /></PanelSectionRow>}

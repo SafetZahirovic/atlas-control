@@ -18,6 +18,7 @@ Everything is in Steam's quick access menu, in five tabs. Switch between them wi
 - **Custom mode:** a steady limit (P1) of 8-40 W, short bursts (P2) up to 65 W, and low, balanced or high processor speed
 - **Fans:** Automatic, Quiet or Balance (the fastest), used in every power mode. Or **your own curve** (experimental): choose the fan speed at four temperatures. The plugin builds a small driver for it on your device. Needs Secure Boot to be off and has only been tried on Bazzite
 - **Keep this mode:** uses the same mode again after a restart
+- **CPU boost:** on, capped at 3.1 GHz to lower heat peaks, or completely off (1.5 to 1.9 GHz)
 - **Ultra quiet in the main menu**, off by default: 12 W while you are in Steam's menus, also with a game in the background. Your own mode is back as soon as you return to the game
 - **Freeze the game in the main menu**, off by default: the game stands still until you return. Not for online games, as they lose the connection
 - **Battery charge limit:** stops charging at 60-95 %, or no limit

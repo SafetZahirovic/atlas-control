@@ -2,6 +2,12 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.33.0
+
+- New in Power: **CPU boost**, with three choices. *On* is as before, up to 4.7 GHz. *Capped* stops the fastest cores at 3.1 GHz: in a short test at 12 W with two busy cores it peaked at 70 °C, against 87 °C at 3.4 GHz, and did about 8 % less work. *Off* is the same as turning boost off in Linux: 1.5 to 1.9 GHz, coolest, but many games run slower. Not measured in games yet.
+- Cooler: after Turbo had been used, the processor stayed on its fastest setting in all other modes. Now Ultra quiet, Quiet, Balanced and Performance go back to the balanced setting.
+- Ambilight after a long sleep: games stay open now, but the rings could stay on one colour, because Linux stopped the sound service PipeWire on waking. The plugin now gives PipeWire more time around sleep. This is not confirmed with a long sleep yet. If the rings stay on one colour, restart the device.
+
 ## 0.31.1
 
 - New for games with OptiScaler: **OptiPatcher**. It lets about 200 games offer DLSS and frame generation without pretending to have an NVIDIA GPU, so XeSS can use the XMX cores. Find it in the OptiScaler tab under Compatibility. It only works in games OptiPatcher knows, and is off by default. The panel says so when a game is not on its list. Requested in issue 2.

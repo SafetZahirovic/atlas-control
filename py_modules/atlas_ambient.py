@@ -1,5 +1,6 @@
 """Joystick lights that follow the screen. atlas_ambient_reader.py finds the colours; this runs it and passes them on."""
 import asyncio
+import ctypes
 import os
 import pwd
 import re
@@ -10,7 +11,8 @@ import decky
 READER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "atlas_ambient_reader.py")
 BUSY = 3
 CHECK_SECONDS, RETRY_SECONDS = 10, 5
-SETTLE_SECONDS = 3
+SETTLE_SECONDS, LOOK_SECONDS, SETTLE_MOST = 3, 1, 20
+RTTIME, PATIENT = 15, 5_000_000  # RLIMIT_RTTIME, in microseconds. Normally 200 000
 
 
 def possible():
@@ -113,11 +115,65 @@ class Ambient:
                 pad.__exit__()
 
 
-class Nap(sleep.Watch):
-    """Lets go of the screen before sleep.
+class PipeWire:
+    """The user's PipeWire: how long its sound thread may work without a break before Linux kills it, and how busy it is."""
 
-    PipeWire can die when the device wakes up after a long sleep. Gamescope 3.17.2 survives that only while nobody reads its
-    picture. Otherwise it goes on using a stream that is gone (paint_pipewire), crashes, and takes the game with it.
+    def __init__(self, user):
+        self.user, self.changed = user, {}
+
+    def find(self):
+        uid = pwd.getpwnam(self.user).pw_uid
+        for number in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                with open(f"/proc/{number}/comm") as f:
+                    if f.read().strip() == "pipewire" and os.stat(f"/proc/{number}").st_uid == uid:
+                        return int(number)
+            except OSError:
+                pass  # it ended meanwhile
+        return None
+
+    @staticmethod
+    def _limit(pid, new=None):
+        """-> the limit before"""
+        two = ctypes.c_uint64 * 2
+        old = two()
+        call = ctypes.CDLL(None, use_errno=True).prlimit
+        call.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p]
+        if call(pid, RTTIME, two(*new) if new else None, old):
+            raise OSError(ctypes.get_errno(), "PipeWire's time limit can't be changed")
+        return tuple(old)
+
+    def patient(self):
+        pid = self.find()
+        if pid and pid not in self.changed:
+            old = self._limit(pid)
+            if old[0] < PATIENT:
+                self._limit(pid, (PATIENT, max(old[1], PATIENT)))
+                self.changed[pid] = old
+
+    def usual(self):
+        while self.changed:
+            pid, old = self.changed.popitem()
+            if self.find() == pid:
+                self._limit(pid, old)
+
+    def worked(self):
+        """-> (process, seconds of processor time)"""
+        pid = self.find()
+        if not pid:
+            return None, 0
+        with open(f"/proc/{pid}/stat") as f:
+            fields = f.read().rsplit(")", 1)[1].split()
+        return pid, (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+
+
+class Nap(sleep.Watch):
+    """Lets go of the screen before sleep, and helps PipeWire over it.
+
+    After a long sleep PipeWire's sound thread is so busy that Linux kills it: it may work 0.2 seconds without a break.
+    Gamescope 3.17.2 then stops sharing the screen until it is restarted. If somebody reads the picture at that moment it
+    even goes on using a stream that is gone (paint_pipewire), crashes, and takes the game with it. So nobody reads during
+    sleep, PipeWire gets more time around it, and reading only starts again when PipeWire has calmed down.
     """
     why = "Stop reading the screen"
 
@@ -125,21 +181,48 @@ class Nap(sleep.Watch):
         """go_on: starts Ambilight again if it is still wanted"""
         super().__init__(log)
         self.ambient, self.go_on, self.later = ambient, go_on, None
+        self.pipewire = PipeWire(ambient.user)
 
     async def before(self):
         self.ambient.asleep = True  # first: nothing may start it again now
         if self.later:
             self.later.cancel()
+        self._try(self.pipewire.patient)
         if self.ambient.task:
             await self.ambient.stop()
             await asyncio.sleep(0.5)  # until Gamescope knows that nobody reads
 
     async def after(self):
         if self.ambient.asleep and (not self.later or self.later.done()):
-            self.later = asyncio.create_task(self._again())
+            self._later()
+
+    def _later(self):
+        self.later = asyncio.create_task(self._again())
+
+    def _try(self, job):
+        try:
+            return job()
+        except (OSError, ValueError, KeyError, IndexError) as e:
+            self.log(str(e))
+            return None
 
     async def _again(self):
-        await asyncio.sleep(SETTLE_SECONDS)  # PipeWire dies within the first second
+        before = self._try(self.pipewire.worked)
+        await asyncio.sleep(SETTLE_SECONDS)
+        for _ in range(SETTLE_MOST):
+            last = self._try(self.pipewire.worked)
+            await asyncio.sleep(LOOK_SECONDS)
+            now = self._try(self.pipewire.worked)
+            if not last or not now or last[0] == now[0] and now[1] - last[1] < LOOK_SECONDS / 2:
+                break  # less than half of the time
+        else:
+            now = None
+        self._try(self.pipewire.usual)
+        if before and now:
+            self.log("PipeWire %s, it needed %.1f s" % (("got through the sleep", now[1] - before[1]) if now[0] == before[0] else ("was restarted", now[1])))
+        elif before:
+            self.log("PipeWire is still too busy to follow the screen")
+            return self._later()
         self.ambient.asleep = False
         await self.go_on()
 
@@ -147,3 +230,4 @@ class Nap(sleep.Watch):
         await super().stop()
         if self.later:
             self.later.cancel()
+        self._try(self.pipewire.usual)
