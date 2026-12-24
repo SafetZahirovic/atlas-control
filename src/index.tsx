@@ -16,10 +16,12 @@ interface Lights {
 }
 interface Result { ok: boolean; error: string | null; note?: string | null; }
 interface Curve { points: number[]; temps: number[]; least: number[]; start: number[]; missing: string | null; now: { temp: number; percent: number } | null; problem: string | null }
+interface LastSleep { slept: boolean | null; minutes: number | null; deep: number | null; used: number | null; plugged: boolean; blame: string | null }
+interface ClockState { on: boolean; error: string | null; problem: string | null; fixed: number | null; sleep: LastSleep | null }
 interface State {
   lights_problem?: string | null;
   supported: boolean; mode?: string | null; fans?: (number | null)[]; temp?: number | null;
-  limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; curve?: Curve; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; dock?: DockState; cpu_boost?: { choice: string; error: string | null }; away?: { quiet: boolean; freeze: boolean; now: boolean; problem: string | null }; badge?: boolean; picture?: PictureState; wake?: { on: boolean; error: string | null }; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
+  limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; curve?: Curve; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; dock?: DockState; cpu_boost?: { choice: string; error: string | null }; away?: { quiet: boolean; freeze: boolean; now: boolean; problem: string | null }; badge?: boolean; picture?: PictureState; wake?: { on: boolean; error: string | null }; clock?: ClockState; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
 }
 const getState = callable<[], State>("get_state");
 const setMode = callable<[string], Result>("set_mode");
@@ -40,6 +42,7 @@ type Check = { system: string; file: string | null; checks: { name: string; ok: 
 const checkSystem = callable<[], Check>("check_system");
 const setVrr = callable<[boolean], Result>("set_vrr");
 const setWake = callable<[boolean], Result>("set_wake");
+const setClock = callable<[boolean], Result>("set_clock");
 const setBadge = callable<[boolean], Result>("set_badge");
 const setHomeQuiet = callable<[boolean], Result>("set_home_quiet");
 const setCpuBoost = callable<[string], Result>("set_cpu_boost");
@@ -1329,6 +1332,15 @@ function Content() {
                 description={state.wake.error ? `Not possible now: ${state.wake.error}.` : "Turn on a paired controller to wake the Atlas. Bluetooth controllers are turned off when it goes to sleep, or they would wake it right away."}
                 onChange={async (v) => { fail("Wake with controller", await setWake(v)); await refresh(); }} />
             </PanelSectionRow>
+            {state.clock && <>
+              <PanelSectionRow>
+                <ToggleField label="Correct the clock after sleep" checked={state.clock.on} disabled={!!state.clock.error}
+                  description={state.clock.error ? `Not needed: ${state.clock.error}.`
+                    : `After sleep the clock can be an hour ahead. Linux then slows it down for hours, and the sound crackles. This sets it right at once, as soon as there is internet.${state.clock.problem ? ` Did not work: ${state.clock.problem}.` : state.clock.fixed ? ` Last corrected by ${minutes(state.clock.fixed / 60)}.` : ""}`}
+                  onChange={async (v) => { fail("Clock after sleep", await setClock(v)); await refresh(); }} />
+              </PanelSectionRow>
+              <PanelSectionRow><Field label="Last sleep" description={sleepText(state.clock.sleep)} focusable /></PanelSectionRow>
+            </>}
           </PanelSection>
         )}
         <XessPanel />
@@ -1336,6 +1348,18 @@ function Content() {
       </>}
     </Focusable>
   );
+}
+
+const minutes = (value: number) => (value < 1 ? "under 1 min" : value < 90 ? `${Math.round(value)} min` : `${(value / 60).toFixed(1)} h`);
+
+function sleepText(last: LastSleep | null) {
+  if (!last) return "Not known yet: it is measured the next time the Atlas sleeps.";
+  if (last.slept === false) return `The Atlas could not go to sleep, so everything kept running${last.blame ? ` (${last.blame})` : ""}.`;
+  const parts = [last.minutes === null ? "Length not known yet: that needs internet for the right time" : `Slept ${minutes(last.minutes)}`];
+  if (last.deep !== null) parts.push(`${minutes(last.deep)} of it in deep sleep`);
+  if (last.used !== null) parts.push(last.plugged ? "charger was connected" : `battery used: ${Math.max(0, last.used).toFixed(1)} %`);
+  const light = last.minutes !== null && last.deep !== null && last.minutes >= 10 && last.deep < last.minutes / 2;
+  return `${parts.join(", ")}.${light ? " That is little deep sleep, which uses more battery." : ""}`;
 }
 
 /** A handheld with a power gauge on its screen. */

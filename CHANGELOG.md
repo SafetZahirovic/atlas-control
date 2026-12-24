@@ -2,6 +2,12 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.35.1
+
+- Crackling sound after sleep: the Atlas can wake up with a clock that is an hour ahead. Linux then slows the clock down for hours, and the sound skips. The plugin now sets the clock right at once, as soon as there is internet. The clock jumps back when that happens, so an online game that is still open could disconnect. You can turn it off in System, under Sleep. We don't know yet if this also helps when the sound is completely gone.
+- New in System: **Last sleep** shows how long the Atlas slept, how much of it was deep sleep and how much battery it used, or that it could not go to sleep. It is also part of the report you can send us.
+- Sound after sleep with Ambilight on: since 0.33.0 the sound service PipeWire no longer went before other programs after sleep, so the sound could skip in heavy games. The plugin caused this, and now gives it back.
+
 ## 0.34.7
 
 - New in Screen: **Docked**. A running game can follow the screen when you plug in a TV or monitor, and go back when you unplug it, without a restart. You choose the highest resolution (1080p, 1440p, 4K, or Native: the one Steam uses on that screen), and can turn it off per game. Off by default. New and needs testers: tried with a 1440p monitor in a few games in borderless (Witchfire, No Rest for the Wicked, ARC Raiders), not with a TV or in 4K. Not every game follows, so save first, and wait about 20 seconds between docking and undocking.

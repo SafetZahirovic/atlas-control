@@ -13,6 +13,7 @@ BUSY = 3
 CHECK_SECONDS, RETRY_SECONDS = 10, 5
 SETTLE_SECONDS, LOOK_SECONDS, SETTLE_MOST = 3, 1, 20
 RTTIME, PATIENT = 15, 5_000_000  # RLIMIT_RTTIME, in microseconds. Normally 200 000
+FIRST, MOST = 20, 200_000  # what rtkit gives a sound thread, and the longest time limit it accepts for that
 
 
 def possible():
@@ -156,6 +157,24 @@ class PipeWire:
             pid, old = self.changed.popitem()
             if self.find() == pid:
                 self._limit(pid, old)
+                self.first(pid)
+
+    def first(self, pid=None):
+        """Lets the sound thread go before other programs again. rtkit takes that away before sleep, and does not give it
+        back on waking while the time limit is ours. -> how many threads it was missing for"""
+        pid, missing = pid or self.find(), 0
+        if not pid or self._limit(pid)[1] > MOST:
+            return 0  # without a limit a mistake in PipeWire could block the device
+        for thread in map(int, os.listdir(f"/proc/{pid}/task")):
+            try:
+                with open(f"/proc/{pid}/task/{thread}/comm") as f:
+                    if not f.read().startswith("data-loop") or os.sched_getscheduler(thread) != os.SCHED_OTHER:
+                        continue
+                os.sched_setscheduler(thread, os.SCHED_RR | os.SCHED_RESET_ON_FORK, os.sched_param(FIRST))
+                missing += 1
+            except (FileNotFoundError, ProcessLookupError):
+                pass  # it ended meanwhile
+        return missing
 
     def worked(self):
         """-> (process, seconds of processor time)"""
@@ -182,6 +201,12 @@ class Nap(sleep.Watch):
         super().__init__(log)
         self.ambient, self.go_on, self.later = ambient, go_on, None
         self.pipewire = PipeWire(ambient.user)
+
+    async def start(self):
+        if not self.task or self.task.done():
+            if self._try(self.pipewire.first):  # until 0.35.0 it was not given back after sleep
+                self.log("PipeWire's sound thread goes first again")
+        await super().start()
 
     async def before(self):
         self.ambient.asleep = True  # first: nothing may start it again now

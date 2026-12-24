@@ -25,6 +25,7 @@ import decky
 import atlas_ambient as ambient
 import atlas_away as away
 import atlas_buttons as buttons
+import atlas_clock as clock
 import atlas_curve as curve
 import atlas_dock as dock
 import atlas_feedback as feedback
@@ -408,7 +409,7 @@ class Plugin:
         self.updater = Updater(decky.DECKY_USER, os.path.dirname(os.path.abspath(__file__)))
         self.update_lock, self.update_task, next_update = asyncio.Lock(), None, next_check
         self.original = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "original-lighting.bin")
-        self.settings = {"keep": False, "mode": None, "lights": dict(DEFAULT_LIGHTS), "strength": None, "soft": 0, "overlay": False, "vrr": False, "screen_off": False, "home_quiet": False, "cpu_boost": "on", "dock": dict(DEFAULT_DOCK), "home_freeze": False, "badge": True, "collections": [], "auto_update": False, "bad_update": None, "picture": dict(picture.NEUTRAL), "picture_own": None, "picture_is_own": False, "wake": False, "buttons": None,
+        self.settings = {"keep": False, "mode": None, "lights": dict(DEFAULT_LIGHTS), "strength": None, "soft": 0, "overlay": False, "vrr": False, "screen_off": False, "home_quiet": False, "cpu_boost": "on", "dock": dict(DEFAULT_DOCK), "home_freeze": False, "badge": True, "collections": [], "auto_update": False, "bad_update": None, "picture": dict(picture.NEUTRAL), "picture_own": None, "picture_is_own": False, "wake": False, "clock": True, "buttons": None,
                          "custom": {"watts": 15, "boost": 15, "speed": "balanced"}, "fan": "auto", "curve": list(curve.DEFAULT), "boot": None, "stock": None}
         self.meter, self.gpu, self.boost_error = power.Meter(), power.Graphics(), None
         self.rumble_pad, self.softener, self.pad_strength = None, rumble.Softener(), 50
@@ -475,6 +476,9 @@ class Plugin:
         self.wake, self.wake_lock = wake.Wake(lambda text: decky.logger.info("wake: %s", text)), asyncio.Lock()
         if self.supported and self.settings["wake"]:
             await self.wake.start()
+        self.clock = clock.Clock(lambda text: decky.logger.info("clock: %s", text), self.settings["clock"])
+        if self.supported:
+            await self.clock.start()
         self.overlay = Overlay(decky.DECKY_USER, decky.DECKY_USER_HOME)
         if self.supported and self.settings["overlay"]:
             try:
@@ -1014,14 +1018,14 @@ class Plugin:
     async def _unload(self):
         """Decky kills the plugin after 5 seconds. So the important steps come first, and none can hold up the others."""
         self._hang_up()  # before the first await
-        clock = asyncio.get_running_loop().time
-        end = clock() + UNLOAD_SECONDS
+        seconds = asyncio.get_running_loop().time
+        end = seconds() + UNLOAD_SECONDS
 
         async def step(name, job, most=1.0):
-            began, task = clock(), asyncio.ensure_future(job)
+            began, task = seconds(), asyncio.ensure_future(job)
             done, _ = await asyncio.wait([task], timeout=max(0.05, min(most, end - began)))
             if not done:  # it may go on meanwhile
-                decky.logger.warning("stopping: %s takes longer than %.1f s", name, clock() - began)
+                decky.logger.warning("stopping: %s takes longer than %.1f s", name, seconds() - began)
             elif not task.cancelled() and task.exception():
                 decky.logger.warning("stopping: %s: %s", name, task.exception())
 
@@ -1052,6 +1056,7 @@ class Plugin:
         await step("the buttons", back())
         await step("the sleep watch", self.nap.stop())
         await step("wake", self.wake.stop())  # nobody would turn the controllers off before sleep
+        await step("the clock", self.clock.stop())
         await step("docked mode", self.dock.stop())
         await step("the fans", self.curve.stop())  # the driver lets go by itself after 10 seconds
         await step("the overlay", asyncio.to_thread(self.overlay.stop))
@@ -1061,7 +1066,7 @@ class Plugin:
         self.opti.stop()
         self.xess.stop()
         self.ec.close()
-        decky.logger.info("stopped in %.1f s", clock() - end + UNLOAD_SECONDS)
+        decky.logger.info("stopped in %.1f s", seconds() - end + UNLOAD_SECONDS)
 
     def _wanted(self):
         """The mode in use: chosen since the last start, or kept over it."""
@@ -1298,7 +1303,7 @@ class Plugin:
         state["mode"] = None if state["error"] else self._wanted()
         follow = await asyncio.to_thread(systemctl, "is-active", FOLLOW_SERVICE)
         state.update(dock={**self.settings["dock"], "docked": self.dock.docked, "last": self.dock.last, "error": self._dock_problem(), "game": await asyncio.to_thread(self.dock.playing) if self.settings["dock"]["games"] else None}, supported=True, temp=cpu_temp(), keep=self.settings["keep"],
-                     lights=self.settings["lights"], lights_problem=self.ambient.problem, rumble=self.pad_strength if self.settings["strength"] is None else self.settings["strength"], soft=self.settings["soft"], overlay=self.settings["overlay"], screen_off=self.settings["screen_off"], cpu_boost={"choice": self.settings["cpu_boost"], "error": power.boost_problem() or self.boost_error}, away={"quiet": self.settings["home_quiet"], "freeze": self.settings["home_freeze"], "now": self._active() != self._here(), "problem": self.away.problem}, badge=self.settings["badge"], picture={"values": self.settings["picture"], "own": self.settings["picture_own"], "is_own": self.settings["picture_is_own"], "filter": self.colour_filter, "error": self.picture_error}, vrr=await asyncio.to_thread(self._vrr), wake=await asyncio.to_thread(self._wake),
+                     lights=self.settings["lights"], lights_problem=self.ambient.problem, rumble=self.pad_strength if self.settings["strength"] is None else self.settings["strength"], soft=self.settings["soft"], overlay=self.settings["overlay"], screen_off=self.settings["screen_off"], cpu_boost={"choice": self.settings["cpu_boost"], "error": power.boost_problem() or self.boost_error}, away={"quiet": self.settings["home_quiet"], "freeze": self.settings["home_freeze"], "now": self._active() != self._here(), "problem": self.away.problem}, badge=self.settings["badge"], picture={"values": self.settings["picture"], "own": self.settings["picture_own"], "is_own": self.settings["picture_is_own"], "filter": self.colour_filter, "error": self.picture_error}, vrr=await asyncio.to_thread(self._vrr), wake=await asyncio.to_thread(self._wake), clock=self._clock(),
                      limit=limit, boost=boost, charging=power.charging(), watts=await asyncio.to_thread(self.meter.watts), gpu=await asyncio.to_thread(self.gpu.read), custom=self.settings["custom"], fan=self.settings["fan"], curve={"points": self.settings["curve"], "temps": curve.TEMPS, "least": curve.LEAST, "start": curve.DEFAULT, "missing": curve.missing(), "now": self.curve.now, "problem": self.curve.problem},
                      steam_tdp=await asyncio.to_thread(power.steam_tdp),
                      follow=follow.stdout.strip() == "active")
@@ -1509,6 +1514,19 @@ class Plugin:
         works, why = system.attempt(lambda: self.wake.possible() and None)
         return {"on": self.settings["wake"], "error": None if works else why}
 
+    async def set_clock(self, on):
+        """Set the clock right at once after sleep, instead of chrony's slow way"""
+        if not self.supported:
+            return {"ok": False, "error": "not supported"}
+        self.settings["clock"] = self.clock.on = bool(on)
+        self.clock.problem = None
+        self._save()
+        return {"ok": True, "error": None}
+
+    def _clock(self):
+        missing = None if system.has("chronyc") else "this system does not use chrony"
+        return {"on": self.settings["clock"], "error": missing, "problem": self.clock.problem, "fixed": self.clock.fixed, "sleep": self.clock.last}
+
     def _vrr(self):
         if not self.vrr_ready:
             return None
@@ -1567,7 +1585,7 @@ class Plugin:
                 ("Joystick lights", rings), ("Logo light", logo), ("Ambilight", lambda: ambient.possible() and None), ("Vibration strength", motors),
                 ("Vibration device", lambda: system.need(rumble.find_pad(), "gamepad not found") and None),
                 ("Button remapping", lambda: buttons.device() and None), ("Watts in the overlay", overlay),
-                ("Downloads with the screen off", lambda: system.need(screen.buttons(), "power button not found") and None), ("VRR from 28 Hz", refresh), ("Picture", lambda: self.picture.possible() and None), ("Wake with a controller", lambda: self.wake.possible() and None), ("Docked mode", dock.possible),
+                ("Downloads with the screen off", lambda: system.need(screen.buttons(), "power button not found") and None), ("VRR from 28 Hz", refresh), ("Picture", lambda: self.picture.possible() and None), ("Wake with a controller", lambda: self.wake.possible() and None), ("Clock after sleep", clock.possible), ("Docked mode", dock.possible),
                 ("OptiScaler download", lambda: system.need(any(system.has(p) for p in ("7z", "7zz", "7za", "bsdtar")), "no 7z program") and None),
                 ("XeSS XMX installer", lambda: system.need(system.has("runuser") and system.has("curl"), "runuser or curl missing") and None))
         return [dict(zip(("name", "ok", "note"), (title, *system.attempt(job)))) for title, job in jobs]
