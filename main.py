@@ -389,6 +389,7 @@ class Plugin:
         self.path = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "settings.json")
         self.light_lock, self.light_change = asyncio.Lock(), asyncio.Lock()
         self.ambient = ambient.Ambient(decky.DECKY_USER, self.light_lock, RingLights)
+        self.nap = ambient.Nap(self.ambient, self._ambient_again, lambda text: decky.logger.info("ambilight: %s", text))
         self.xess = Xess(decky.DECKY_USER, decky.DECKY_USER_HOME, decky.DECKY_PLUGIN_SETTINGS_DIR,
                          decky.DECKY_PLUGIN_LOG_DIR)
         self.xess_task = None
@@ -630,10 +631,23 @@ class Plugin:
         async with self.light_change:
             await self.ambient.stop()
             errors = await self._write_lights()
-            lights = self.settings["lights"]
-            if lights["enabled"] and lights["effect"] == "screen" and not self.unlit and not errors:
-                self.ambient.start()
+            if not errors:
+                await self._follow_screen()
             return errors
+
+    async def _follow_screen(self):
+        lights = self.settings["lights"]
+        if lights["enabled"] and lights["effect"] == "screen":
+            await self.nap.start()  # before Ambilight: it must let go of the screen when the device goes to sleep
+            if not self.unlit:
+                self.ambient.start()
+        else:
+            await self.nap.stop()
+            self.ambient.asleep = False
+
+    async def _ambient_again(self):
+        async with self.light_change:
+            await self._follow_screen()
 
     async def _write_lights(self):
         errors = []
@@ -874,7 +888,7 @@ class Plugin:
     async def _opti_change(self, function, *args):
         """Only one change to a game at a time."""
         # Saving settings takes a moment and can wait or be waited for; an install can not.
-        saving = args[:1] in (("save",), ("switch",))
+        saving = args[:1] in (("save",), ("switch",)) or function == self.opti.patcher
         if self.opti_lock.locked() and not saving and self.opti.step != "Saving":
             return {"ok": False, "error": f"Please wait, still busy: {self.opti.step}", "result": None}
         async with self.opti_lock:
@@ -940,6 +954,9 @@ class Plugin:
         return await self._opti_change(self.opti.tool, "save", int(appid), sharpness, ratio, bool(fps), int(fg),
                                        fg_source, bool(hud), bool(spoof))
 
+    async def opti_patcher(self, appid, on):
+        return await self._opti_change(self.opti.patcher, int(appid), bool(on))
+
     async def opti_live(self, appid, changes):
         """The settings of the running game; changes (may be empty) are applied right away."""
         async with self.live_lock:
@@ -981,6 +998,7 @@ class Plugin:
         self.limit_watch.cancel()
         self.ambient.closed = True
         await self.ambient.stop()
+        await self.nap.stop()
         for task in (self.games_task, self.update_task):
             if task:
                 task.cancel()

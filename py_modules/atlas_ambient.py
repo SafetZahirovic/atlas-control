@@ -4,15 +4,17 @@ import os
 import pwd
 import re
 
+import atlas_sleep as sleep
 import decky
 
 READER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "atlas_ambient_reader.py")
 BUSY = 3
 CHECK_SECONDS, RETRY_SECONDS = 10, 5
+SETTLE_SECONDS = 3
 
 
 def possible():
-    for program in ("/usr/bin/python3", "/usr/bin/pw-link"):
+    for program in ("/usr/bin/python3", "/usr/bin/pw-link", "/usr/bin/pw-cli", "/usr/bin/gdbus", "/usr/bin/systemd-inhibit"):
         if not os.access(program, os.X_OK):
             raise RuntimeError(f"{os.path.basename(program)} is missing")
 
@@ -22,10 +24,10 @@ class Ambient:
         """pad: opens the joystick lights, with aim(), paint(place, colours) and painted(place, colours)"""
         self.user, self.lock, self.pad = user, lock, pad
         self.task = self.process = self.problem = None
-        self.stopping = self.closed = False
+        self.stopping = self.closed = self.asleep = False
 
     def start(self):
-        if not self.task and not self.closed:
+        if (not self.task or self.task.done()) and not self.closed and not self.asleep:
             self.stopping, self.problem = False, None
             self.task = asyncio.create_task(self._run())
 
@@ -35,7 +37,7 @@ class Ambient:
             return
         self.stopping = True
         self._close()
-        await self.task
+        await asyncio.wait([self.task])  # a caller that gives up must not take it down half way
         self.task = self.problem = None
 
     def _close(self):
@@ -109,3 +111,39 @@ class Ambient:
         finally:
             if pad:
                 pad.__exit__()
+
+
+class Nap(sleep.Watch):
+    """Lets go of the screen before sleep.
+
+    PipeWire can die when the device wakes up after a long sleep. Gamescope 3.17.2 survives that only while nobody reads its
+    picture. Otherwise it goes on using a stream that is gone (paint_pipewire), crashes, and takes the game with it.
+    """
+    why = "Stop reading the screen"
+
+    def __init__(self, ambient, go_on, log):
+        """go_on: starts Ambilight again if it is still wanted"""
+        super().__init__(log)
+        self.ambient, self.go_on, self.later = ambient, go_on, None
+
+    async def before(self):
+        self.ambient.asleep = True  # first: nothing may start it again now
+        if self.later:
+            self.later.cancel()
+        if self.ambient.task:
+            await self.ambient.stop()
+            await asyncio.sleep(0.5)  # until Gamescope knows that nobody reads
+
+    async def after(self):
+        if self.ambient.asleep and (not self.later or self.later.done()):
+            self.later = asyncio.create_task(self._again())
+
+    async def _again(self):
+        await asyncio.sleep(SETTLE_SECONDS)  # PipeWire dies within the first second
+        self.ambient.asleep = False
+        await self.go_on()
+
+    async def stop(self):
+        await super().stop()
+        if self.later:
+            self.later.cancel()

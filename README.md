@@ -62,6 +62,7 @@ Download mode, before the screen goes dark and when you press the power button a
 <img src="images/features/optiscaler.jpg" width="240" alt="OptiScaler added to a game"> <img src="images/features/frame-generation.jpg" width="240" alt="Frame generation settings">
 
 - Adds [OptiScaler](https://github.com/optiscaler/OptiScaler) to single games, and removes it again
+- Adds [OptiPatcher](https://github.com/optiscaler/OptiPatcher) to games it knows, so they offer DLSS and frame generation without pretending to have an NVIDIA GPU
 - Shows which upscalers a game has, tells you when it already supports XeSS, and refuses games where it finds anti-cheat software
 - **XeSS badge** on covers in the library, on a game's page and in Steam's search (also for games in the store), for games known to support XeSS, installed or not. You can turn it off
   - The [list](xess-games.json) is made once a week from [PCGamingWiki](https://www.pcgamingwiki.com), with their permission, and [our own additions](xess-games-own.json). It is not complete: no badge does not mean no XeSS
@@ -171,6 +172,6 @@ This plugin was made with help from AI ([Claude](https://claude.com/claude-code)
 - LibHandheld and WSGM by Killer Pixel Crew: device protocols (MIT, see LICENSE-LibHandheld.txt)
 - [kbrgb](https://github.com/shwetankg07/kbrgb): the effect numbers of the light chip behind the logo
 - [Atlas8Tweaks](https://github.com/KillerPixelCrew/Atlas8Tweaks): the tested VRR range
-- OptiScaler, xess-xmx-linux and InputPlumber
+- OptiScaler, OptiPatcher, xess-xmx-linux and InputPlumber
 
 This is an unofficial project, not affiliated with or endorsed by Acer. Use it at your own risk.

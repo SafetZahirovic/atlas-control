@@ -43,6 +43,36 @@ UPSCALER_CHOICES = ("xess", "fsr", "fsr-lite")
 # The helper that changes settings in a running game (live/atlas-live.c). It only knows this version.
 LIVE_VERSION, LIVE_FOLDER, LIVE_FILE = "v0.9.5", "atlas-live", "atlas-live.asi"
 
+# The games OptiPatcher v0.42 knows, by program file, from its source (dllmain.cpp). UE: *-win64-shipping.exe or *-wingdk-shipping.exe.
+PATCHER_FILE = "OptiPatcher.asi"
+PATCHABLE_UE = set("""
+    ac2 achilles adinfinitum afe2 aloneinthedark amidevil asc atomicheart automationgame avowed b1 banishers bates bbq
+    beastofreincarnation bellwrightgame bgg blacktail bloodlines2 breathedge2 brightmemoryinfinite brimstone brothers carma
+    castingfrankstone chernobylgame chernobylite2 china_builder_06 chorus cjsteam codevein2 commandos conansandbox cppfps
+    crimsonmoonngsteam cronos crtoiprototype dawnwalker deadlink deadzonesteam deliverusmars detnoir dh directive8020
+    dsclient enotria es2 eternalstrandssteam farfarwest fmf2 fnaf9 frostpunk2 frozenheim fsd g1r game ghost ghostrunner
+    ghostrunner2 greylock grounded2steam gunsofeschaton halfswordue5 hellblade2 hellisus hellpie hellraiser highmoon
+    highonlife2 icarus imjch immortalsofaveum indika industria_2 inzoi keeper kena layersoffear legobatmanlotdk
+    likeadragonishin loopmancer lop lotf2 lunaabyss man manorlords metaleden mgsdelta midnight mindseye moonman moria
+    mortalshell2 myst necromunda ninjagaiden2black oblivionremastered ofashandsteelgame oregon otherskin paganidol
+    pagodasteam palworld pendriverpro persistence polaris postal4 project_plague projectborealis projectlsasteam qzsim
+    ranch_simulator remnant2 ride riven robocop robocopunfinishedbusiness roguecore routine rsdragonwilds sackboy saltpeter
+    sandfall sandfallgog sb sevgame shf shproto sifu slasher smb sotn2 sprawl stalker2 stvoyagersteam stygian styx3
+    subnautica2 supraland supralandsiu supraworld sycamore systemreshock talos1 talos2 tempest thankyouverycool thealters
+    theascent thedarken themidnightwalk themound theouterworlds2 thesinkingcityremastered thethaumaturge tokyoxtremeracer tom
+    tormentedsouls2 towers townfall tq2 valormortis vikingoyunu vladik_brutal voidbreaker voidtrain voyagesteam
+    wayofthehunter windrose witchfire
+""".split())
+PATCHABLE = {
+    "1666amsterdam.exe", "acr.exe", "aplaguetalerequiem_x64.exe", "arkascended.exe", "bloom&rage.exe",
+    "builder's journey.exe", "dawnwalker.exe", "doometernalx64vk.exe", "doomsandbox64vk.exe", "f1manager24.exe",
+    "ff7rebirth_.exe", "gothamknights.exe", "goweday-steam.exe", "gwt.exe", "halocampaignevolved.exe", "hi-fi-rush.exe",
+    "hogwartslegacy.exe", "jedisurvivor.exe", "jwe2.exe", "jwe3.exe", "libertycity.exe", "littlenightmaresiii.exe",
+    "mafiatheoldcountry.exe", "mk12.exe", "nms.exe", "project_plague-deck-shipping.exe", "rdr2.exe",
+    "readyornot-wingdk-shipping.exe", "readyornotsteam-win64-shipping.exe", "reanimal.exe", "redfall.exe", "resonance.exe",
+    "sanandreas.exe", "shta.exe", "soulstice.exe", "southofmidnight.exe", "stillwakesthedeep.exe", "suicidesquad_ktjl.exe",
+    "sw3.exe", "thesinkingcity2.exe", "thps34.exe", "vicecity.exe"}
+
 
 class Problem(Exception):
     pass
@@ -116,6 +146,12 @@ def fsr_problem():
         return str(e)
 
 
+def patchable(names):
+    """Whether OptiPatcher knows one of these programs. It does nothing in other games."""
+    ue = (re.fullmatch(r"(.+)-(?:win64|wingdk)-shipping\.exe", n.lower()) for n in names)
+    return any(n.lower() in PATCHABLE for n in names) or any(m and m[1] in PATCHABLE_UE for m in ue)
+
+
 def has_xess(appid):
     """Whether an installed game brings XeSS files of its own."""
     return any(g["appid"] == int(appid) for g in games()) and inspect(appid, False)["has_xess"]
@@ -146,7 +182,8 @@ def inspect(appid, details=True):
             with open(f"{path}/{MANIFEST}") as f:
                 data = json.load(f)
             installed = {"folder": os.path.relpath(path, base), "version": data["version"], "dll": data["dll"],
-                         "upscaler": data.get("upscaler", "xess"), "live": data.get("live"), "fsr": has_fsr(data)}
+                         "upscaler": data.get("upscaler", "xess"), "live": data.get("live"), "fsr": has_fsr(data),
+                         "patcher": {"on": bool(data.get("patcher")), "known": patchable(files), "can": bool(data.get("live")) and patchable(files)}}
             ours = {f["path"] for f in data["files"] if not f["backup"]}
         else:
             ours = set()
@@ -232,6 +269,23 @@ def read_ini(path):
         return f.read()
 
 
+def write_ini(path, text):
+    with open(path + ".new", "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+        f.write(text)
+    os.replace(path + ".new", path)
+
+
+def read_record(folder):
+    with open(f"{folder}/{MANIFEST}") as f:
+        return json.load(f)
+
+
+def write_record(folder, record):
+    with open(f"{folder}/{MANIFEST}.new", "w") as f:
+        json.dump(record, f, indent=1)
+    os.replace(f"{folder}/{MANIFEST}.new", f"{folder}/{MANIFEST}")
+
+
 def settings(appid):
     path, info = ini_path(appid)
     text = read_ini(path)
@@ -251,7 +305,7 @@ def settings(appid):
     else:
         fg = 0 if not on and {fg_in, fg_out} <= {"auto", "nofg"} else -1  # -1: set up in OptiScaler's own menu
     source = fg_in if fg_in in FG_SOURCES else (info["framegen"] or ["upscaler"])[0]
-    return {"spoof": pretends(text), "fg": fg, "fg_source": source, "fg_found": info["framegen"], "driver": info["driver"],
+    return {"patcher": info["installed"]["patcher"], "spoof": pretends(text), "fg": fg, "fg_source": source, "fg_found": info["framegen"], "driver": info["driver"],
             "hud": get_value(text, "OptiFG", "HUDFix").lower() == "true",
             "appid": info["appid"], "name": info["name"], "upscaler": info["installed"]["upscaler"], "keys": keys,
             "sharpness": round(number(get_value(text, "Sharpness", "Sharpness"), 0.3) * 100) if sharp else -1,
@@ -265,7 +319,7 @@ def pretends(ini):
 
 
 def save_settings(appid, sharpness, ratio, fps, fg, fg_source, hud, spoof):
-    path, _ = ini_path(appid)
+    path, info = ini_path(appid)
     if not -1 <= int(sharpness) <= 100 or not (ratio == 0 or 1 <= float(ratio) <= 3):
         raise Problem("setting out of range")
     if fg not in (-1, 0, 2, 3, 4) or fg_source not in FG_SOURCES:
@@ -278,7 +332,7 @@ def save_settings(appid, sharpness, ratio, fps, fg, fg_source, hud, spoof):
     text = set_value(text, "UpscaleRatio", "UpscaleRatioOverrideEnabled", "true" if ratio else "auto")
     text = set_value(text, "UpscaleRatio", "UpscaleRatioOverrideValue", f"{float(ratio):.2f}" if ratio else "auto")
     text = set_value(text, "Menu", "ShowFps", "true" if fps else "auto")
-    if bool(spoof) != pretends(text):
+    if bool(spoof) != pretends(text) and not info["installed"]["patcher"]["on"]:  # OptiPatcher is there to do without
         text = set_value(text, "Spoofing", "Dxgi", "true" if spoof else "false")
     if fg != -1:
         text = set_value(text, "FrameGen", "Enabled", "true" if fg else "auto")
@@ -286,9 +340,7 @@ def save_settings(appid, sharpness, ratio, fps, fg, fg_source, hud, spoof):
         text = set_value(text, "FrameGen", "FGOutput", "xefg" if fg else "auto")
         text = set_value(text, "XeFG", "InterpolationCount", str(fg - 1) if fg else "auto")
         text = set_value(text, "OptiFG", "HUDFix", "true" if fg and hud and fg_source == "upscaler" else "auto")
-    with open(path + ".new", "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
-        f.write(text)
-    os.replace(path + ".new", path)
+    write_ini(path, text)
     return settings(appid)
 
 
@@ -397,12 +449,17 @@ def install(appid, relative, dll, package, version, upscaler, helper=None):
         raise Problem("the OptiScaler package is incomplete")
     sources.update(extra)
 
-    kept_ini, old = None, []
+    kept_ini, old, patch, patch_file = None, [], None, None
     if info["installed"]:
         before = os.path.realpath(f"{info['dir']}/{info['installed']['folder']}")
         if os.path.isfile(f"{before}/OptiScaler.ini"):
             with open(f"{before}/OptiScaler.ini", encoding="utf-8", errors="surrogateescape", newline="") as f:
                 kept_ini = f.read()
+        record = read_record(before)
+        patch, entry = record.get("patcher"), patcher_entry(record)
+        if patch and entry and os.path.isfile(f"{before}/{entry['path']}") and sha(f"{before}/{entry['path']}") == entry["sha256"]:
+            with open(f"{before}/{entry['path']}", "rb") as f:
+                patch_file = f.read()
         old = loads(remove_files(before))
     if os.path.exists(f"{folder}/{dll}.dll"):
         raise Problem(f"the game already has a {dll}.dll; choose another file name")
@@ -410,13 +467,17 @@ def install(appid, relative, dll, package, version, upscaler, helper=None):
     with open(f"{package}/OptiScaler.ini", encoding="utf-8", errors="surrogateescape", newline="") as f:
         ini = kept_ini or f.read()
     ini = set_ini(ini, upscaler_settings(ini, upscaler, version))
-    if has_driver() and get_value(ini, "Spoofing", "Dxgi").lower() == "auto":
-        ini = set_value(ini, "Spoofing", "Dxgi", "false")
     record = {"version": version, "dll": dll, "upscaler": upscaler, "files": []}
     if helper and version == LIVE_VERSION:
         record["live"], ini = plan_live(ini, folder)
         if record["live"]:
             sources[f"{record['live']}/{LIVE_FILE}"] = zlib.decompress(base64.b64decode(helper))
+    if patch and patch_file and record.get("live") and patchable(os.listdir(folder)):  # OptiPatcher stays
+        sources[f"{record['live']}/{PATCHER_FILE}"], record["patcher"] = patch_file, patch
+    elif patch:
+        ini = spoof_again(ini, patch)
+    if has_driver() and get_value(ini, "Spoofing", "Dxgi").lower() == "auto":
+        ini = set_value(ini, "Spoofing", "Dxgi", "false")
 
     def save():
         with open(f"{folder}/{MANIFEST}", "w") as f:
@@ -503,23 +564,68 @@ def switch(appid, upscaler, running):
         values = answer["values"]
     text = read_ini(path)
     text = set_ini(text, upscaler_settings(text, upscaler, now["version"]))
-    with open(path + ".new", "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
-        f.write(text)
-    os.replace(path + ".new", path)
-    with open(f"{folder}/{MANIFEST}") as f:
-        record = json.load(f)
+    write_ini(path, text)
+    record = read_record(folder)
     record["upscaler"] = upscaler
-    with open(f"{folder}/{MANIFEST}.new", "w") as f:
-        json.dump(record, f, indent=1)
-    os.replace(f"{folder}/{MANIFEST}.new", f"{folder}/{MANIFEST}")
+    write_record(folder, record)
     return values
+
+
+def patcher(appid, on, source=None, expected=None):
+    """Add OptiPatcher to a game that has OptiScaler, or take it out. It makes the game offer DLSS without an NVIDIA GPU."""
+    path, info = ini_path(appid)
+    folder = os.path.dirname(path)
+    now, record = info["installed"]["patcher"], read_record(folder)
+    if bool(on) == now["on"]:
+        return settings(appid)
+    if on:
+        if not now["can"]:
+            raise Problem("OptiPatcher does not know this game" if record.get("live") else "OptiScaler in this game does not load the plugin's add-ons")
+        place = f"{folder}/{record['live']}"
+        if any(n.lower().startswith("optipatcher") for n in os.listdir(place)):
+            raise Problem("OptiPatcher is already in this game, but not from Atlas Control")
+        if sha(source) != expected:
+            raise Problem("the download is damaged (wrong checksum)")
+        text, target = read_ini(path), f"{record['live']}/{PATCHER_FILE}"
+        new = set_value(text, "Spoofing", "Dxgi", "false")
+        entry = {"path": target, "backup": False, "sha256": expected}
+        try:
+            write_record(folder, {**record, "files": record["files"] + [entry], "patcher": {"spoof": get_value(text, "Spoofing", "Dxgi")}})
+            shutil.copyfile(source, f"{folder}/.atlas-partial")
+            os.replace(f"{folder}/.atlas-partial", f"{folder}/{target}")
+            write_ini(path, new)
+        except BaseException:
+            for name in (".atlas-partial", target):
+                if os.path.exists(f"{folder}/{name}"):
+                    os.remove(f"{folder}/{name}")
+            write_record(folder, record)
+            raise
+        return settings(appid)
+    write_ini(path, spoof_again(read_ini(path), record.pop("patcher")))
+    entry = patcher_entry(record)
+    if entry:
+        target = f"{folder}/{entry['path']}"
+        if os.path.isfile(target) and sha(target) == entry["sha256"]:
+            os.remove(target)
+        record["files"].remove(entry)
+    write_record(folder, record)
+    return settings(appid)
+
+
+def patcher_entry(record):
+    return next((f for f in record["files"] if f["path"].endswith(f"/{PATCHER_FILE}")), None)
+
+
+def spoof_again(ini, before):
+    """What was set before OptiPatcher, unless somebody changed it in OptiScaler's menu since."""
+    return set_value(ini, "Spoofing", "Dxgi", before["spoof"]) if get_value(ini, "Spoofing", "Dxgi").lower() == "false" else ini
 
 
 if __name__ == "__main__":
     request = json.loads(sys.argv[1])
     try:
         action = {"games": games, "inspect": inspect, "has_xess": has_xess, "with_xess": with_xess, "install": install, "remove": remove,
-                  "settings": settings, "save": save_settings, "live": tell_game, "switch": switch}[request["action"]]
+                  "settings": settings, "save": save_settings, "live": tell_game, "switch": switch, "patcher": patcher}[request["action"]]
         print(json.dumps({"ok": True, "result": action(*request["args"])}))
     except (Problem, OSError) as e:
         print(json.dumps({"ok": False, "error": str(e)}))

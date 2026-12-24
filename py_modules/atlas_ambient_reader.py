@@ -201,6 +201,12 @@ def links():
     return done.stdout
 
 
+def shared():
+    """Gamescope offers its picture until PipeWire stops once. After that only a restart of Gamescope helps."""
+    done = subprocess.run(["pw-cli", "ls", "Node"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+    return 'node.name = "gamescope"' in done.stdout
+
+
 def watch():
     while True:
         time.sleep(0.5)
@@ -228,6 +234,8 @@ if __name__ == "__main__":
         threading.Thread(target=guarded(leave_with_plugin), daemon=True).start()
         if others(links()):
             end(BUSY)
+        if not shared():
+            end(FAILED, "Gamescope does not share the screen any more. Restart the device to get it back")
         if not log_of_gamescope("silent"):
             end(FAILED, "this Gamescope can't be asked to keep its log short")
         threading.Thread(target=guarded(watch), daemon=True).start()

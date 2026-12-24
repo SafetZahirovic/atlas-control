@@ -14,6 +14,8 @@ HELPER = os.path.join(HERE, "atlas-live.asi")
 # games (live/) only fit this one.
 RELEASE = {"tag": "v0.9.5", "sha256": "77e3ed76bed04e1fb32bacb5a72799ff172f3da22ed5231c0cf3e84fe6761662",
            "url": "https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z"}
+PATCHER = {"tag": "v0.42", "sha256": "2a6e033aeda72d63281889480b2380da830530cf6e1e448e2056d451ade75f1b",
+           "url": "https://github.com/optiscaler/OptiPatcher/releases/download/v0.42/OptiPatcher_v0.42.asi"}
 UNPACKERS = (("7z", "x", "-y"), ("7zz", "x", "-y"), ("7za", "x", "-y"), ("bsdtar", "-x", "-f"))
 
 
@@ -77,6 +79,33 @@ class Optiscaler(Runner):
             helper = base64.b64encode(zlib.compress(f.read(), 9)).decode()
         self.step = "Adding it to the game"
         return self.tool("install", int(appid), folder, dll, package, version, upscaler, helper)
+
+    def patcher(self, appid, on):
+        """OptiPatcher (https://github.com/optiscaler/OptiPatcher), downloaded once. The tool compares its checksum."""
+        if not on:
+            return self.tool("patcher", int(appid), False)
+        now = self.tool("settings", int(appid))["patcher"]
+        if not now["known"]:
+            raise RuntimeError("OptiPatcher does not know this game")
+        file = f"{self.cache}/OptiPatcher-{PATCHER['tag']}.asi"
+        if not self._is(file, PATCHER["sha256"]):
+            self.as_user("mkdir", "-p", self.cache)
+            try:
+                self.curl(PATCHER["url"], f"{file}.part")
+                if not self._is(f"{file}.part", PATCHER["sha256"]):
+                    raise RuntimeError("the download is damaged (wrong checksum)")
+                self.as_user("mv", "-f", f"{file}.part", file)
+            finally:
+                self.as_user("rm", "-f", f"{file}.part")
+        return self.tool("patcher", int(appid), True, file, PATCHER["sha256"])
+
+    @staticmethod
+    def _is(path, expected):
+        try:
+            with open(path, "rb") as f:
+                return hashlib.file_digest(f, "sha256").hexdigest() == expected
+        except OSError:
+            return False
 
     def live(self, appid, changes):
         """Read, or with changes set, the settings of the running game."""

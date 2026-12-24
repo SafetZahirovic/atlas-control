@@ -2,6 +2,12 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.31.1
+
+- New for games with OptiScaler: **OptiPatcher**. It lets about 200 games offer DLSS and frame generation without pretending to have an NVIDIA GPU, so XeSS can use the XMX cores. Find it in the OptiScaler tab under Compatibility. It only works in games OptiPatcher knows, and is off by default. The panel says so when a game is not on its list. Requested in issue 2.
+- Ambilight: waking the Atlas after a longer sleep could restart the screen and close your game. The plugin now stops reading the screen before sleep and starts again a few seconds after waking. Until then the rings show their normal colour. This has not been tried with a long sleep yet, so save your game first and tell us if it still happens.
+- If the system stops sharing the screen, the panel now says why Ambilight is not working.
+
 ## 0.30.1
 
 - Your own fan curve: a short heat peak no longer sends the fans to almost full speed for half a minute. From 90 °C the heat has to last about three seconds. From 95 °C they still react at once, but are quiet again sooner if it was only a peak.

@@ -80,10 +80,12 @@ const optiRemove = callable<[number], Reply<{ old: string[] }>>("opti_remove");
 interface Settings {
   appid: number; name: string; upscaler: string; sharpness: number; ratio: number; fps: boolean;
   fg: number; fg_source: string; fg_found: string[]; hud: boolean; driver: boolean; spoof: boolean;
+  patcher: { on: boolean; can: boolean; known: boolean };
   keys: { menu: number; framegen: number; fps: number; fps_style: number };
 }
 const optiSettings = callable<[number], Reply<Settings>>("opti_settings");
 const optiSave = callable<[number, number, number, boolean, number, string, boolean, boolean], Reply<Settings>>("opti_save");
+const optiPatcher = callable<[number, boolean], Reply<Settings>>("opti_patcher");
 interface Running {
   problem: string | null;
   values: { fg: number; ready: number; max: number; sharp: number; ratio: number; fps: number; api: number; upscaler: string; index: number; switching: number } | null;
@@ -685,6 +687,7 @@ let writes = 0;
 
 function SavedSettings({ appid, live, ask }: { appid: number; live: Live["now"]; ask: (c: Record<string, number>) => Promise<string | null> }) {
   const [s, setS] = useState<Settings | null>(unsaved.get(appid)?.value ?? null);
+  const [patching, setPatching] = useState<boolean | null>(null);
   const active = useRef(true);
   const current = useRef({ live, ask });
   current.current = { live, ask };
@@ -723,6 +726,22 @@ function SavedSettings({ appid, live, ask }: { appid: number; live: Live["now"];
       if (!r.ok && active.current) read(); // show what is really stored
     }, 600);
   };
+  const patch = async (on: boolean) => {
+    setPatching(on);
+    let r: Reply<Settings>;
+    try { r = await optiPatcher(appid, on); } catch (e) { r = { ok: false, error: String(e), result: null }; }
+    writes++;
+    fail("OptiPatcher", r);
+    if (r.result) {
+      // Only what this changed: other settings may still be waiting to be saved.
+      const { patcher, spoof } = r.result;
+      const waiting = unsaved.get(appid);
+      if (waiting) waiting.value = { ...waiting.value, patcher, spoof };
+      if (active.current) setS((old) => old && { ...old, patcher, spoof });
+    }
+    if (active.current) setPatching(null);
+  };
+  const patched = patching ?? s.patcher.on;
   const ratios = RATIOS.some((r) => r.data === s.ratio) ? RATIOS : [...RATIOS, { data: s.ratio, label: `Custom (${s.ratio}x)` }];
   const sources = [
     { data: "dlssg", label: "The game's DLSS frame generation" }, { data: "fsrfg", label: "The game's FSR frame generation" },
@@ -771,15 +790,26 @@ function SavedSettings({ appid, live, ask }: { appid: number; live: Live["now"];
         <ToggleField label="Show OptiScaler's FPS" checked={s.fps} onChange={(fps) => change({ fps })} />
       </PanelSectionRow>
     </PanelSection>
-    {s.driver && (
-      <PanelSection title="Compatibility">
-        <PanelSectionRow>
-          <ToggleField label="Show an NVIDIA GPU" checked={s.spoof} onChange={(spoof) => change({ spoof })}
-            description={(live ? "Needs a game restart. " : "") + (s.spoof ? "XeSS can't use the XMX cores while this is on. Turn it off for better XeSS, 3x and 4x."
+    <PanelSection title="Compatibility">
+        {!s.patcher.can && !s.patcher.on ? (
+          <PanelSectionRow>
+            <Field label="OptiPatcher" description={s.patcher.known ? 'Not available with this OptiScaler setup. Try "Update or repair" above.'
+              : "Not available: OptiPatcher doesn't know this game"} />
+          </PanelSectionRow>
+        ) : (
+          <PanelSectionRow>
+            <ToggleField label="OptiPatcher" checked={patched} disabled={patching !== null} onChange={patch}
+              description={patching ? "Adding it to the game" : (live ? "Needs a game restart. " : "") + (patched
+                ? "The game offers DLSS without an NVIDIA GPU. Turn this off if the game crashes or DLSS is missing, for example after a game update."
+                : "Lets this game offer DLSS without showing it an NVIDIA GPU, so XeSS can use the XMX cores. Changes the running game, so don't use it online.")} />
+          </PanelSectionRow>
+        )}
+        {s.driver && <PanelSectionRow>
+          <ToggleField label="Show an NVIDIA GPU" checked={s.spoof} disabled={patched || patching !== null} onChange={(spoof) => change({ spoof })}
+            description={patched ? "Not needed with OptiPatcher" : (live ? "Needs a game restart. " : "") + (s.spoof ? "XeSS can't use the XMX cores while this is on. Turn it off for better XeSS, 3x and 4x."
               : "Only turn this on if DLSS is missing from the game's settings. XeSS then can't use the XMX cores.")} />
-        </PanelSectionRow>
-      </PanelSection>
-    )}
+        </PanelSectionRow>}
+    </PanelSection>
     </>
   );
 }
