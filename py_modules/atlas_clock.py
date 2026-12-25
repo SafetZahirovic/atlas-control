@@ -140,7 +140,7 @@ class Clock(sleep.Watch):
             slept = None if None in (start["count"], now["count"]) else now["count"] > start["count"]
             hibernated = now["restored"] > start["restored"]
             self.last = {
-                "slept": slept or hibernated, "hibernated": hibernated, "minutes": None, "plugged": start["plugged"] or now["plugged"],
+                "slept": slept or hibernated, "hibernated": hibernated, "direct": hibernated and slept is False, "minutes": None, "plugged": start["plugged"] or now["plugged"],
                 "deep": None if None in (start["deep"], now["deep"]) else max(0, now["deep"] - start["deep"]) / 6e7,
                 "used": None if None in (start["battery"], now["battery"]) else round(start["battery"] - now["battery"], 1),
                 "blame": None if hibernated or slept is not False else system.read(STATS + "last_failed_dev") or None}

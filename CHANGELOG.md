@@ -2,6 +2,10 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.41.0
+
+- **Hibernate instead of sleep:** *Hibernate after sleep* in the System tab has a new choice, **Immediately**. The power button and Steam's own sleep then save the memory to the SSD and switch the Atlas off, so it uses no battery. This also happens with the charger connected. With a TV or monitor connected, or a Bazzite update waiting for a restart, it only sleeps, as before. If the memory can't be saved, the Atlas goes to sleep the normal way instead of staying on. Saving takes longer with a big game open, so don't press the power button again until the Atlas is off: Linux can then stop, and it only sleeps. Waking takes about half a minute, with the power button only. Don't start Windows while the Atlas is hibernated. Tried on one Atlas, also with a game open, but new, so save your game first. Only on Bazzite.
+
 ## 0.40.0
 
 - New in OptiScaler, under Setup: **Version**. For each game you can choose the **nightly** builds of OptiScaler 10 instead of the normal 0.9.5. They are not finished and can crash, so this is off by default. "Update or repair" gets the newest one, and you can go back at any time. Every download is compared with GitHub's checksum, and a nightly the plugin doesn't know is refused before anything in the game changes. XeSS, FSR 4.1.2 and FSR 4.1.2 Lite can all be chosen, and FSR uses the same files for the XMX cores as with the normal version. OptiPatcher and changing settings while you play still need the normal version. So far tried with one game, on Bazzite: it started and loaded FSR for the XMX cores. Testers are welcome, especially on SteamOS. Asked for by Silverplayerx.

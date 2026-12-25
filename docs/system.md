@@ -26,14 +26,25 @@ The plugin looks for a new version on GitHub once a day, and one press installs 
 
 ## Hibernate after sleep
 
-Off by default, Bazzite only. After 30 minutes to 8 hours asleep, the Atlas saves its memory to the SSD and switches off, so it uses no battery. The power button brings you back to where you were, in about half a minute. **Hibernate now** does it at once.
+Off by default, Bazzite only. The Atlas saves its memory to the SSD and switches off, so it uses no battery. The power button brings you back to where you were, in about half a minute.
+
+| Choice | What happens when the Atlas goes to sleep |
+|---|---|
+| Off | Only sleeps |
+| Immediately | Hibernates instead of sleeping, with the power button and from Steam's menu |
+| 30 min to 8 hours | Sleeps first, and hibernates after this time |
+
+**Hibernate now** does it once, when you have chosen a time.
 
 > [!WARNING]
 > **Don't start Windows while the Atlas is hibernated.** That can damage files.
 
 - It needs a file of 24 GB, which is deleted when you turn it off. Secure Boot has to be off.
-- With a charger, TV or monitor connected, or a Bazzite update waiting for a restart, the Atlas only sleeps.
-- *Hibernate now* has worked, also with a game open. Going from sleep to hibernation by itself has not been tried yet.
+- With a TV or monitor connected, or a Bazzite update waiting for a restart, the Atlas only sleeps. With the charger too, unless you chose **Immediately**.
+- Saving takes longer with a big game open. Don't press the power button again until the Atlas is off, or it may only sleep.
+- With **Immediately**, the Atlas goes to sleep the normal way if its memory can't be saved.
+- A Bluetooth controller can't wake the Atlas from hibernation.
+- *Hibernate now* and **Immediately** have worked on one Atlas, also with a game open. Going from sleep to hibernation by itself has not been tried yet.
 
 ## Feedback
 

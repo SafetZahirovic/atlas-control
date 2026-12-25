@@ -113,7 +113,7 @@ After that, the plugin can [update itself](docs/system.md#updates).
 
 - Updates from inside the plugin
 - Wake the Atlas with a Bluetooth controller
-- Hibernate after some hours asleep (Bazzite only)
+- Hibernate instead of sleep, or after some hours asleep (Bazzite only)
 - Fixes for crackling sound after sleep
 - Feedback from inside the plugin
 
