@@ -38,6 +38,8 @@ import atlas_rumble as rumble
 import atlas_screen as screen
 from atlas_overlay import Overlay
 import atlas_system as system
+import atlas_dockvrr as dockvrr
+import atlas_hibernate as hibernate
 import atlas_vrr as vrr
 import atlas_wake as wake
 from atlas_keys import Keyboard
@@ -397,7 +399,7 @@ class Plugin:
         self.path = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "settings.json")
         self.light_lock, self.light_change = asyncio.Lock(), asyncio.Lock()
         self.ambient = ambient.Ambient(decky.DECKY_USER, self.light_lock, RingLights)
-        self.nap = ambient.Nap(self.ambient, self._ambient_again, lambda text: decky.logger.info("ambilight: %s", text))
+        self.nap = ambient.Nap(self.ambient, self._ambient_again, lambda text: decky.logger.info("sleep: %s", text))
         self.xess = Xess(decky.DECKY_USER, decky.DECKY_USER_HOME, decky.DECKY_PLUGIN_SETTINGS_DIR,
                          decky.DECKY_PLUGIN_LOG_DIR)
         self.xess_task = None
@@ -413,7 +415,7 @@ class Plugin:
         self.updater = Updater(decky.DECKY_USER, os.path.dirname(os.path.abspath(__file__)))
         self.update_lock, self.update_task, next_update = asyncio.Lock(), None, next_check
         self.original = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "original-lighting.bin")
-        self.settings = {"keep": False, "mode": None, "lights": dict(DEFAULT_LIGHTS), "strength": None, "soft": 0, "overlay": False, "vrr": False, "screen_off": False, "home_quiet": False, "cpu_boost": "on", "dock": dict(DEFAULT_DOCK), "home_freeze": False, "badge": True, "collections": [], "auto_update": False, "bad_update": None, "picture": dict(picture.NEUTRAL), "picture_own": None, "picture_is_own": False, "wake": False, "clock": True, "buttons": None, "profiles": {}, "before": None, "boost_left": False,
+        self.settings = {"keep": False, "mode": None, "lights": dict(DEFAULT_LIGHTS), "strength": None, "soft": 0, "overlay": False, "vrr": False, "vrr_auto": True, "vrr_held": [], "dock_vrr": False, "dock_vrr_screen": None, "screen_off": False, "home_quiet": False, "cpu_boost": "on", "dock": dict(DEFAULT_DOCK), "home_freeze": False, "badge": True, "collections": [], "auto_update": False, "bad_update": None, "picture": dict(picture.NEUTRAL), "picture_own": None, "picture_is_own": False, "wake": False, "clock": True, "hibernate": 0, "buttons": None, "profiles": {}, "before": None, "boost_left": False,
                          "custom": {"watts": 15, "boost": 15, "speed": "balanced"}, "fan": "auto", "curve": list(curve.DEFAULT), "boot": None, "stock": None}
         self.meter, self.gpu, self.boost_error = power.Meter(), power.Graphics(), None
         self.rumble_pad, self.softener, self.pad_strength = None, rumble.Softener(), 50
@@ -448,6 +450,8 @@ class Plugin:
                 self.settings["dock"] = self._clean_dock(self.settings["dock"])
             except (ValueError, TypeError, AttributeError):
                 self.settings["dock"] = dict(DEFAULT_DOCK)
+            if self.settings["hibernate"] not in hibernate.CHOICES:
+                self.settings["hibernate"] = 0
             if self.settings["cpu_boost"] not in power.BOOSTS:
                 self.settings["cpu_boost"] = "on"
             if self.settings["soft"] not in rumble.BURSTS:
@@ -468,6 +472,9 @@ class Plugin:
         self.away = away.Away(decky.DECKY_USER, self.picture.display, lambda: self.settings["home_freeze"], self._enforce)
         self.dock = dock.Dock(dock.Screens(decky.DECKY_USER, self.picture.display), lambda: self.settings["dock"], self._enforce,
                               lambda text: decky.logger.info("docked mode: %s", text))
+        self.dock_vrr = dockvrr.DockVrr(decky.DECKY_PLUGIN_SETTINGS_DIR, lambda: self.settings["dock_vrr"], self.settings["dock_vrr_screen"],
+                                        lambda target: self._keep("dock_vrr_screen", target), lambda: self._keep("dock_vrr", False),
+                                        lambda text: decky.logger.info("vrr through a dock: %s", text))
         self.colour_filter = None  # Steam's own, "" for none. The panel tells; until then the picture is left alone
         if self.supported:
             try:
@@ -485,6 +492,10 @@ class Plugin:
         self.clock = clock.Clock(lambda text: decky.logger.info("clock: %s", text), self.settings["clock"])
         if self.supported:
             await self.clock.start()
+            await self.nap.start()  # for the sound, also without Ambilight
+        self.hibernate = hibernate.Hibernate(lambda: self.settings["hibernate"], self._sleeps_on_purpose, lambda text: decky.logger.info("hibernate: %s", text))
+        if self.supported and self.settings["hibernate"]:
+            self.hibernate_task = asyncio.create_task(self.hibernate.follow())
         self.overlay = Overlay(decky.DECKY_USER, decky.DECKY_USER_HOME)
         if self.supported and self.settings["overlay"]:
             try:
@@ -496,6 +507,10 @@ class Plugin:
                 await asyncio.to_thread(self.away.games.recover)
             except Exception as e:
                 decky.logger.warning("game standing still: %s", e)
+            try:
+                self.dock_vrr.start()
+            except Exception as e:
+                decky.logger.warning("vrr through a dock: %s", e)
             self._follow_away()
             if self._dock_wanted():
                 self.dock.start()
@@ -671,9 +686,6 @@ class Plugin:
             await self.nap.start()  # before Ambilight: it must let go of the screen when the device goes to sleep
             if not self.unlit:
                 self.ambient.start()
-        else:
-            await self.nap.stop()
-            self.ambient.asleep = False
 
     async def _ambient_again(self):
         async with self.light_change:
@@ -1036,6 +1048,10 @@ class Plugin:
             await asyncio.to_thread(self.overlay.remove)
             if self.settings["vrr"]:
                 await asyncio.to_thread(vrr.turn_off)
+            if self.settings["hibernate"]:
+                await asyncio.to_thread(hibernate.remove)
+            if dockvrr.loaded() and not dockvrr.docks():
+                await asyncio.to_thread(dockvrr.unload)  # with a screen connected it stays until the next restart
         except Exception as e:
             decky.logger.warning("overlay or vrr: %s", e)
         if self.supported and (self.settings["buttons"] or self.settings["profiles"]):
@@ -1097,7 +1113,9 @@ class Plugin:
         await step("the sleep watch", self.nap.stop())
         await step("wake", self.wake.stop())  # nobody would turn the controllers off before sleep
         await step("the clock", self.clock.stop())
+        await step("hibernation", self.hibernate.leave())
         await step("docked mode", self.dock.stop())
+        await step("VRR through a dock", self.dock_vrr.stop())
         await step("the fans", self.curve.stop())  # the driver lets go by itself after 10 seconds
         await step("the overlay", asyncio.to_thread(self.overlay.stop))
         await step("rumble", asyncio.to_thread(self.softener.close))
@@ -1425,6 +1443,10 @@ class Plugin:
             power.set_limits(*stock["limits"])
             self.settings["stock"] = None
 
+    def _keep(self, name, value):
+        self.settings[name] = value
+        self._save()
+
     def _save(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         with open(self.path + ".tmp", "w") as f:
@@ -1460,7 +1482,7 @@ class Plugin:
             limit = boost = None
         state["mode"] = None if state["error"] else self._wanted()
         follow = await asyncio.to_thread(systemctl, "is-active", FOLLOW_SERVICE)
-        state.update(dock={**self.settings["dock"], "docked": self.dock.docked, "last": self.dock.last, "error": self._dock_problem(), "game": await asyncio.to_thread(self.dock.playing) if self.settings["dock"]["games"] else None}, supported=True, temp=cpu_temp(), keep=self.settings["keep"],
+        state.update(hibernate={"minutes": self.settings["hibernate"], "missing": await asyncio.to_thread(hibernate.missing), "busy": self.hibernate.busy, "ready": self.hibernate.ready, "problem": self.hibernate.problem, "size": hibernate.size()}, dock_vrr={"on": self.settings["dock_vrr"], "stage": self.dock_vrr.stage, "problem": self.dock_vrr.problem, "missing": await asyncio.to_thread(dockvrr.missing), "range": self.dock_vrr.target and self.dock_vrr.target[1:3]}, dock={**self.settings["dock"], "docked": self.dock.docked, "last": self.dock.last, "error": self._dock_problem(), "game": await asyncio.to_thread(self.dock.playing) if self.settings["dock"]["games"] else None}, supported=True, temp=cpu_temp(), keep=self.settings["keep"],
                      lights=self.settings["lights"], lights_problem=self.ambient.problem, rumble=self.pad_strength if self.settings["strength"] is None else self.settings["strength"], soft=self.settings["soft"], overlay=self.settings["overlay"], screen_off=self.settings["screen_off"], profile={"game": self.game, "on": self._own() is not None, "own": profile.groups(self._own() or {})}, cpu_boost={"choice": self._now("cpu_boost"), "error": power.boost_problem() or self.boost_error}, away={"quiet": self.settings["home_quiet"], "freeze": self.settings["home_freeze"], "now": self._active() != self._here(), "problem": self.away.problem}, badge=self.settings["badge"], picture={"values": self._now("picture"), "own": self._now("picture_own"), "is_own": self._now("picture_is_own"), "filter": self.colour_filter, "error": self.picture_error}, vrr=await asyncio.to_thread(self._vrr), wake=await asyncio.to_thread(self._wake), clock=self._clock(),
                      limit=limit, boost=boost, charging=power.charging(), watts=await asyncio.to_thread(self.meter.watts), gpu=await asyncio.to_thread(self.gpu.read), custom=self._now("custom"), fan=self._now("fan"), curve={"points": self.settings["curve"], "temps": curve.TEMPS, "least": curve.LEAST, "start": curve.DEFAULT, "missing": curve.missing(), "now": self.curve.now, "problem": self.curve.problem},
                      steam_tdp=await asyncio.to_thread(power.steam_tdp),
@@ -1634,6 +1656,36 @@ class Plugin:
                 except Exception as e:
                     decky.logger.warning("picture: %s", e)
 
+    async def vrr_screen(self):
+        """-> can the screen in use do VRR (None: Gamescope doesn't say), which one is it, and what the panel has to know"""
+        if not self.supported:
+            return None
+        def capable():
+            display = self.picture.display()
+            said = re.search(r"= (\d+)", self.picture.command("xprop", "-root", "GAMESCOPE_VRR_CAPABLE", display=display) or "") if display else None
+            return bool(int(said[1])) if said else None
+        return {"capable": await asyncio.to_thread(capable), "screen": " ".join(sorted(dock.outputs())),
+                "auto": self.settings["vrr_auto"], "held": self.settings["vrr_held"]}
+
+    async def set_vrr_auto(self, on):
+        self._keep("vrr_auto", bool(on))
+        return {"ok": True, "error": None}
+
+    async def set_vrr_held(self, profiles):
+        """profiles: Steam's settings (one per game, or the shared ones) where the panel turned VRR off and will turn it on again"""
+        self._keep("vrr_held", sorted({str(p)[:20] for p in profiles if str(p).isdigit()})[:500])
+        return {"ok": True, "error": None}
+
+    async def set_dock_vrr(self, on):
+        if not self.supported:
+            return {"ok": False, "error": "not supported"}
+        if on and (why := await asyncio.to_thread(dockvrr.missing)):
+            return {"ok": False, "error": why}
+        self._keep("dock_vrr", bool(on))
+        self.dock_vrr.again()
+        self.dock_vrr.follow()
+        return {"ok": True, "error": None}
+
     async def set_vrr(self, on):
         if not self.supported or self.vrr_lock.locked():
             return {"ok": False, "error": "already working on it" if self.supported else "not supported"}
@@ -1673,6 +1725,32 @@ class Plugin:
     def _wake(self):
         works, why = system.attempt(lambda: self.wake.possible() and None)
         return {"on": self.settings["wake"], "error": None if works else why}
+
+    def _sleeps_on_purpose(self):
+        self.curve.settle()
+        self.dock_vrr.settle()
+
+    async def set_hibernate(self, minutes):
+        """Go on from sleep to hibernation after so many minutes. 0: never, and the file is deleted"""
+        if not self.supported or minutes not in hibernate.CHOICES:
+            return {"ok": False, "error": "not supported"}
+        if self.hibernate.busy:
+            return {"ok": False, "error": "still busy with the last change"}
+        if minutes and (why := await asyncio.to_thread(hibernate.missing)):
+            return {"ok": False, "error": why}
+        self._keep("hibernate", minutes)
+        self.hibernate.busy = True  # the panel may ask before the task has begun
+        self.hibernate_task = asyncio.create_task(self.hibernate.follow())
+        return {"ok": True, "error": None}
+
+    async def hibernate_now(self):
+        if not self.supported:
+            return {"ok": False, "error": "not supported"}
+        try:
+            await self.hibernate.now()
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "error": None}
 
     async def set_clock(self, on):
         """Set the clock right at once after sleep, instead of chrony's slow way"""
@@ -1745,7 +1823,7 @@ class Plugin:
                 ("Joystick lights", rings), ("Logo light", logo), ("Ambilight", lambda: ambient.possible() and None), ("Vibration strength", motors),
                 ("Vibration device", lambda: system.need(rumble.find_pad(), "gamepad not found") and None),
                 ("Button remapping", lambda: buttons.device() and None), ("Watts in the overlay", overlay),
-                ("Downloads with the screen off", lambda: system.need(screen.buttons(), "power button not found") and None), ("VRR from 28 Hz", refresh), ("Picture", lambda: self.picture.possible() and None), ("Wake with a controller", lambda: self.wake.possible() and None), ("Clock after sleep", clock.possible), ("Docked mode", dock.possible),
+                ("Downloads with the screen off", lambda: system.need(screen.buttons(), "power button not found") and None), ("VRR from 28 Hz", refresh), ("VRR through a dock", lambda: system.need(not dockvrr.missing(), dockvrr.missing()) and None), ("Picture", lambda: self.picture.possible() and None), ("Wake with a controller", lambda: self.wake.possible() and None), ("Clock after sleep", clock.possible), ("Hibernate after sleep", lambda: system.need(not hibernate.missing(), hibernate.missing()) and None), ("Docked mode", dock.possible),
                 ("OptiScaler download", lambda: system.need(any(system.has(p) for p in ("7z", "7zz", "7za", "bsdtar")), "no 7z program") and None),
                 ("XeSS XMX installer", lambda: system.need(system.has("runuser") and system.has("curl"), "runuser or curl missing") and None))
         return [dict(zip(("name", "ok", "note"), (title, *system.attempt(job)))) for title, job in jobs]

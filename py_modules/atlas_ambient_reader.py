@@ -99,10 +99,12 @@ class Buffer(C.Structure):
 class Reader:
     def __init__(self):
         self.target, self.now, self.size, self.kept = None, None, None, []
+        self.loop = self.stream = None
         void, number = C.c_void_p, C.c_uint32
         self.pw = C.CDLL("libpipewire-0.3.so.0")
         for name, result, wants in (
-                ("init", None, [void, void]), ("main_loop_new", void, [void]), ("main_loop_get_loop", void, [void]), ("main_loop_run", C.c_int, [void]),
+                ("init", None, [void, void]), ("thread_loop_new", void, [C.c_char_p, void]), ("thread_loop_get_loop", void, [void]), ("thread_loop_start", C.c_int, [void]),
+                ("thread_loop_lock", None, [void]), ("thread_loop_unlock", None, [void]), ("stream_set_active", C.c_int, [void, C.c_bool]),
                 ("properties_new_string", void, [C.c_char_p]), ("stream_new_simple", void, [void, C.c_char_p, void, void, void]),
                 ("stream_connect", C.c_int, [void, C.c_int, number, C.c_int, void, number]), ("stream_update_params", C.c_int, [void, void, number]),
                 ("stream_dequeue_buffer", void, [void]), ("stream_queue_buffer", C.c_int, [void, void])):
@@ -115,7 +117,16 @@ class Reader:
         self.kept += [memory, array]
         return array
 
+    def pause(self):
+        """Gamescope stops drawing for us, but keeps its pictures until we go."""
+        if self.stream:
+            self.pw.pw_thread_loop_lock(self.loop)
+            self.pw.pw_stream_set_active(self.stream, False)
+            self.pw.pw_thread_loop_unlock(self.loop)
+
     def on_state(self, _, old, new, error):
+        if leaving.is_set():
+            return  # it holds the lock that pause() needs
         if new == -1 or (new == 0 and old > 0):
             end(FAILED, (error or b"the picture is gone").decode(errors="replace"))
 
@@ -131,7 +142,6 @@ class Reader:
             got.append(buffer)
         if not got:
             return
-        reading.set()
         try:
             data = C.cast(got[-1], C.POINTER(C.POINTER(Buffer)))[0].contents.datas[0]
             offset, size, stride, _flags = data.chunk.contents
@@ -140,7 +150,7 @@ class Reader:
                 if width * 4 <= stride and stride * height <= min(size, data.most - offset):
                     self.target = zones((C.c_char * (stride * height)).from_address(data.data + offset), stride, width, height)
         finally:
-            time.sleep(GAP)  # without free buffers Gamescope copies nothing. Pausing the stream instead can stall it for good
+            leaving.wait(GAP)  # without free buffers Gamescope copies nothing. Pausing the stream instead can stall it for good
             if not leaving.is_set():
                 for buffer in got:
                     self.pw.pw_stream_queue_buffer(self.stream, buffer)
@@ -166,14 +176,16 @@ class Reader:
         events = struct.pack("<II11Q", 2, 0, 0, state, 0, 0, param, 0, 0, picture, 0, 0, 0)
         self.events = C.create_string_buffer(events, len(events))
         pw.pw_init(None, None)
-        loop = pw.pw_main_loop_new(None)
+        self.loop = loop = pw.pw_thread_loop_new(None, None)
+        pw.pw_thread_loop_lock(loop)
         properties = pw.pw_properties_new_string(b"media.type=Video media.category=Capture media.role=Screen target.object=gamescope node.dont-reconnect=true")
-        self.stream = pw.pw_stream_new_simple(pw.pw_main_loop_get_loop(loop), NAME.encode(), properties, C.addressof(self.events), None)
+        self.stream = pw.pw_stream_new_simple(pw.pw_thread_loop_get_loop(loop), NAME.encode(), properties, C.addressof(self.events), None)
         if not self.stream or pw.pw_stream_connect(self.stream, 0, 0xFFFFFFFF, 1 | 4, self.params(FORMAT), 1) < 0:
             end(FAILED, "no connection to PipeWire")
-        threading.Thread(target=self.tell, daemon=True).start()
-        pw.pw_main_loop_run(loop)
-        end(FAILED, "PipeWire stopped")
+        if pw.pw_thread_loop_start(loop) < 0:
+            end(FAILED, "PipeWire did not start")
+        pw.pw_thread_loop_unlock(loop)
+        self.tell()
 
 
 def log_of_gamescope(level):
@@ -186,16 +198,17 @@ def log_of_gamescope(level):
 
 
 quiet = threading.Lock()
-reading, leaving = threading.Event(), threading.Event()
+leaving, reader = threading.Event(), None
 
 
 def end(code, why=""):
     if not quiet.acquire(blocking=False):  # another thread is ending already
         time.sleep(10)
-    # Gamescope 3.17.2 can crash if the reader goes while it draws a picture for it (paint_pipewire), and the game with it.
-    # So keep every picture first: without a free buffer it draws none.
+    # Gamescope 3.17.2 can crash, and the game with it, if the reader goes while it draws a picture for it (paint_pipewire)
+    # or takes one to draw on (destroy_buffer). So keep every picture, let it stop drawing, and go only then.
     leaving.set()
-    if reading.is_set():
+    if reader:
+        reader.pause()
         time.sleep(HOLD)
     log_of_gamescope("info")
     if why:
@@ -248,5 +261,7 @@ if __name__ == "__main__":
         if not log_of_gamescope("silent"):
             end(FAILED, "this Gamescope can't be asked to keep its log short")
         threading.Thread(target=guarded(watch), daemon=True).start()
-        Reader().run()
+        global reader
+        reader = Reader()
+        reader.run()
     guarded(start)()

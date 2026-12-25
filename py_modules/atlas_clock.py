@@ -59,6 +59,12 @@ def number(path):
     return int(text) if text and text.lstrip("-").isdigit() else None
 
 
+def restored():
+    """How often this session was loaded from the SSD after hibernation"""
+    said = system.ask("journalctl", "-k", "-b", "-o", "cat", "--no-pager", "-g", "Restoring platform NVS memory")
+    return said.count("NVS memory") if said else 0
+
+
 def look():
     """Everything that is compared before and after sleep"""
     battery = next((b for b in sorted(glob.glob("/sys/class/power_supply/BAT*")) if number(f"{b}/capacity") is not None), "")
@@ -66,7 +72,7 @@ def look():
     now, full = number(f"{battery}/{kind}_now"), number(f"{battery}/{kind}_full")
     raw = time.clock_gettime(time.CLOCK_MONOTONIC_RAW)  # even, also while chrony changes the speed
     return {"clock": time.time(), "raw": raw, "deep": number(STATS + "total_hw_sleep"),
-            "count": number(STATS + "success"), "battery": now / full * 100 if now is not None and full else None,
+            "count": number(STATS + "success"), "restored": restored(), "battery": now / full * 100 if now is not None and full else None,
             "plugged": any(system.read(f) == "1" for f in glob.glob("/sys/class/power_supply/A*/online"))}
 
 
@@ -132,11 +138,12 @@ class Clock(sleep.Watch):
             await asyncio.sleep(3)  # the battery needs a moment
             now = await asyncio.to_thread(look)
             slept = None if None in (start["count"], now["count"]) else now["count"] > start["count"]
+            hibernated = now["restored"] > start["restored"]
             self.last = {
-                "slept": slept, "minutes": None, "plugged": start["plugged"] or now["plugged"],
+                "slept": slept or hibernated, "hibernated": hibernated, "minutes": None, "plugged": start["plugged"] or now["plugged"],
                 "deep": None if None in (start["deep"], now["deep"]) else max(0, now["deep"] - start["deep"]) / 6e7,
                 "used": None if None in (start["battery"], now["battery"]) else round(start["battery"] - now["battery"], 1),
-                "blame": None if slept is not False else system.read(STATS + "last_failed_dev") or None}
+                "blame": None if hibernated or slept is not False else system.read(STATS + "last_failed_dev") or None}
             for wait in ASK:
                 if self.on:
                     await asyncio.to_thread(system.ask, "chronyc", "burst", "4/8")

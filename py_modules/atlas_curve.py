@@ -240,6 +240,10 @@ class Curve:
             self.folder = None  # the driver lets go by itself after 10 seconds
         self._unmark()
 
+    def settle(self):
+        """The device goes to sleep or switches off on purpose, so the next start must not take it for a crash."""
+        self._unmark()
+
     def _unmark(self):
         try:
             os.remove(self.mark)

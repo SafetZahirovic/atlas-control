@@ -13,6 +13,7 @@ BUSY = 3
 CHECK_SECONDS, RETRY_SECONDS = 10, 5
 SETTLE_SECONDS, LOOK_SECONDS, SETTLE_MOST = 3, 1, 20
 RTTIME, PATIENT = 15, 5_000_000  # RLIMIT_RTTIME, in microseconds. Normally 200 000
+SOUND = ("pipewire", "pipewire-pulse", "wireplumber")  # each has sound threads of its own
 FIRST, MOST = 20, 200_000  # what rtkit gives a sound thread, and the longest time limit it accepts for that
 
 
@@ -122,12 +123,12 @@ class PipeWire:
     def __init__(self, user):
         self.user, self.changed = user, {}
 
-    def find(self):
+    def find(self, name="pipewire"):
         uid = pwd.getpwnam(self.user).pw_uid
         for number in filter(str.isdigit, os.listdir("/proc")):
             try:
                 with open(f"/proc/{number}/comm") as f:
-                    if f.read().strip() == "pipewire" and os.stat(f"/proc/{number}").st_uid == uid:
+                    if f.read().strip() == name and os.stat(f"/proc/{number}").st_uid == uid:
                         return int(number)
             except OSError:
                 pass  # it ended meanwhile
@@ -153,22 +154,27 @@ class PipeWire:
                 self.changed[pid] = old
 
     def usual(self):
+        """-> how many sound threads had lost their priority"""
+        now = self.find()
         while self.changed:
             pid, old = self.changed.popitem()
-            if self.find() == pid:
+            if now == pid:
                 self._limit(pid, old)
-                self.first(pid)
+        return self.first()  # also when Linux restarted it: rtkit refuses it the priority right after waking
 
-    def first(self, pid=None):
-        """Lets the sound thread go before other programs again. rtkit takes that away before sleep, and does not give it
+    def first(self):
+        """Lets the sound threads go before other programs again. rtkit takes that away before sleep, and does not give it
         back on waking while the time limit is ours. -> how many threads it was missing for"""
-        pid, missing = pid or self.find(), 0
-        if not pid or self._limit(pid)[1] > MOST:
+        return sum(self._first(pid) for pid in map(self.find, SOUND) if pid)
+
+    def _first(self, pid):
+        missing = 0
+        if self._limit(pid)[1] > MOST:
             return 0  # without a limit a mistake in PipeWire could block the device
         for thread in map(int, os.listdir(f"/proc/{pid}/task")):
             try:
                 with open(f"/proc/{pid}/task/{thread}/comm") as f:
-                    if not f.read().startswith("data-loop") or os.sched_getscheduler(thread) != os.SCHED_OTHER:
+                    if not f.read().startswith("data-loop") or os.sched_getscheduler(thread) & ~os.SCHED_RESET_ON_FORK != os.SCHED_OTHER:
                         continue
                 os.sched_setscheduler(thread, os.SCHED_RR | os.SCHED_RESET_ON_FORK, os.sched_param(FIRST))
                 missing += 1
@@ -193,8 +199,9 @@ class Nap(sleep.Watch):
     Gamescope 3.17.2 then stops sharing the screen until it is restarted. If somebody reads the picture at that moment it
     even goes on using a stream that is gone (paint_pipewire), crashes, and takes the game with it. So nobody reads during
     sleep, PipeWire gets more time around it, and reading only starts again when PipeWire has calmed down.
+    Always on: without Ambilight a killed PipeWire still means games without sound, and crackling.
     """
-    why = "Stop reading the screen"
+    why = "Protect the sound, and stop reading the screen"
 
     def __init__(self, ambient, go_on, log):
         """go_on: starts Ambilight again if it is still wanted"""
@@ -242,11 +249,13 @@ class Nap(sleep.Watch):
                 break  # less than half of the time
         else:
             now = None
-        self._try(self.pipewire.usual)
+        missing = self._try(self.pipewire.usual)
+        if missing:
+            self.log(f"gave {missing} of PipeWire's sound threads their priority back")
         if before and now:
             self.log("PipeWire %s, it needed %.1f s" % (("got through the sleep", now[1] - before[1]) if now[0] == before[0] else ("was restarted", now[1])))
         elif before:
-            self.log("PipeWire is still too busy to follow the screen")
+            self.log("PipeWire is still too busy")
             return self._later()
         self.ambient.asleep = False
         await self.go_on()

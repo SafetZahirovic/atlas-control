@@ -10,6 +10,7 @@ import { Picture, PictureState, watchColourFilter } from "./picture";
 import { Updates, useMenuOpen, watchUpdates } from "./update";
 import { multiplier, switchOverrides } from "./launch";
 import { Overview, Splash } from "./splash";
+import { DockVrrState, Vrr, watchVrr } from "./vrr";
 
 interface Lights {
   enabled: boolean; effect: string; left: string; right: string; logo: string; second: string; brightness: number; logo_brightness: number; speed: number;
@@ -17,12 +18,12 @@ interface Lights {
 interface Result { ok: boolean; error: string | null; note?: string | null; }
 interface Curve { points: number[]; temps: number[]; least: number[]; start: number[]; missing: string | null; now: { temp: number; percent: number } | null; problem: string | null }
 interface ProfileState { game: number | null; on: boolean; own: string[] }
-interface LastSleep { slept: boolean | null; minutes: number | null; deep: number | null; used: number | null; plugged: boolean; blame: string | null }
+interface LastSleep { slept: boolean | null; minutes: number | null; deep: number | null; used: number | null; hibernated?: boolean; plugged: boolean; blame: string | null }
 interface ClockState { on: boolean; error: string | null; problem: string | null; fixed: number | null; sleep: LastSleep | null }
 interface State {
   lights_problem?: string | null;
   supported: boolean; mode?: string | null; fans?: (number | null)[]; temp?: number | null;
-  limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; curve?: Curve; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; dock?: DockState; cpu_boost?: { choice: string; error: string | null }; away?: { quiet: boolean; freeze: boolean; now: boolean; problem: string | null }; badge?: boolean; picture?: PictureState; wake?: { on: boolean; error: string | null }; clock?: ClockState; profile?: ProfileState; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
+  limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; curve?: Curve; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; dock?: DockState; dock_vrr?: DockVrrState; hibernate?: HibernateState; cpu_boost?: { choice: string; error: string | null }; away?: { quiet: boolean; freeze: boolean; now: boolean; problem: string | null }; badge?: boolean; picture?: PictureState; wake?: { on: boolean; error: string | null }; clock?: ClockState; profile?: ProfileState; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
 }
 const getState = callable<[], State>("get_state");
 const setMode = callable<[string], Result>("set_mode");
@@ -44,6 +45,10 @@ const checkSystem = callable<[], Check>("check_system");
 const setVrr = callable<[boolean], Result>("set_vrr");
 const setWake = callable<[boolean], Result>("set_wake");
 const setProfile = callable<[number, boolean, boolean], Result>("set_profile");
+interface HibernateState { minutes: number; missing: string | null; busy: boolean; ready: boolean; problem: string | null; size: number }
+const setHibernate = callable<[number], Result>("set_hibernate");
+const hibernateNow = callable<[], Result>("hibernate_now");
+const HIBERNATE = [{ data: 0, label: "Off" }, { data: 30, label: "30 min" }, { data: 60, label: "1 hour" }, { data: 120, label: "2 hours" }, { data: 240, label: "4 hours" }, { data: 480, label: "8 hours" }];
 const setClock = callable<[boolean], Result>("set_clock");
 const setBadge = callable<[boolean], Result>("set_badge");
 const setHomeQuiet = callable<[boolean], Result>("set_home_quiet");
@@ -407,7 +412,7 @@ function Vibration({ saved, savedSoft, onSave }: { saved: number; savedSoft: num
   );
 }
 
-function Screen({ vrr, refresh }: { vrr: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean }; refresh: () => Promise<void> }) {
+function Range({ vrr, refresh }: { vrr: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean }; refresh: () => Promise<void> }) {
   const [working, setWorking] = useState(false);
   const busy = working || vrr.busy;
   const change = async (on: boolean) => {
@@ -420,7 +425,7 @@ function Screen({ vrr, refresh }: { vrr: { on: boolean; running: boolean; low: n
     : change(false);
   const restart = vrr.on !== vrr.running;
   return (
-    <PanelSection title="Refresh rate">
+    <>
       <PanelSectionRow>
         <ToggleField label="VRR from 28 Hz" checked={vrr.on} disabled={busy} onChange={ask}
           description={busy ? "Changing startup options. This can take a minute." : "Instead of 48 Hz. Smoother between 28 and 48 FPS."} />
@@ -433,7 +438,7 @@ function Screen({ vrr, refresh }: { vrr: { on: boolean; running: boolean; low: n
         </PanelSectionRow>
       )}
       {!restart && vrr.on && vrr.low !== null && vrr.low > 28 && <PanelSectionRow><Field label="Not in use" description="Linux did not accept the wider range." /></PanelSectionRow>}
-    </PanelSection>
+    </>
   );
 }
 
@@ -1348,7 +1353,11 @@ function Content() {
       {tab === "screen" && <>
         {state.dock && <Docked dock={state.dock} mode={state.mode} refresh={refresh} />}
         {state.picture && <Picture state={state.picture} Press={Press} Steps={Steps} fail={fail} />}
-        {state.vrr && <Screen vrr={state.vrr} refresh={refresh} />}
+        <PanelSection title="Refresh rate">
+          <Vrr dock={state.dock_vrr} refresh={refresh} fail={fail}
+            confirm={(title, text, yes) => showModal(<ConfirmModal strTitle={title} strDescription={text} strOKButtonText="Try it" onOK={yes} />)} />
+          {state.vrr && <Range vrr={state.vrr} refresh={refresh} />}
+        </PanelSection>
       </>}
       {tab === "lights" && state.lights && <Lighting saved={state.lights} problem={state.lights_problem} onSave={(lights) => save({ lights })} />}
       {tab === "controls" && <><Buttons /><Vibration saved={state.rumble ?? 50} savedSoft={state.soft ?? 0} onSave={(rumble, soft) => save({ rumble, soft })} /></>}
@@ -1378,6 +1387,7 @@ function Content() {
                     : `After sleep the clock can be an hour ahead. Linux then slows it down for hours, and the sound crackles. This sets it right at once, as soon as there is internet.${state.clock.problem ? ` Did not work: ${state.clock.problem}.` : state.clock.fixed ? ` Last corrected by ${minutes(state.clock.fixed / 60)}.` : ""}`}
                   onChange={async (v) => { fail("Clock after sleep", await setClock(v)); await refresh(); }} />
               </PanelSectionRow>
+              {state.hibernate && <Hibernate state={state.hibernate} refresh={refresh} />}
               <PanelSectionRow><Field label="Last sleep" description={sleepText(state.clock.sleep)} focusable /></PanelSectionRow>
             </>}
           </PanelSection>
@@ -1392,13 +1402,33 @@ function Content() {
 
 const minutes = (value: number) => (value < 1 ? "under 1 min" : value < 90 ? `${Math.round(value)} min` : `${(value / 60).toFixed(1)} h`);
 
+function Hibernate({ state, refresh }: { state: HibernateState; refresh: () => Promise<void> }) {
+  const change = async (minutes: number) => { fail("Hibernate", await setHibernate(minutes)); await refresh(); };
+  const choose = (minutes: number) => {
+    if (!minutes || state.minutes) { change(minutes); return; }
+    showModal(<ConfirmModal strTitle="Hibernate after sleep?" strOKButtonText="Turn on" onOK={() => change(minutes)}
+      strDescription={`The Atlas then saves its memory to the SSD and switches off completely, so it uses no battery. Press the power button to go on where you were, which takes about half a minute. A Bluetooth controller can't wake it then. This needs a file of ${state.size} GB on the SSD, which is deleted when you turn it off. While it is hibernated, don't start Windows and don't change its drives: that can damage your files. New: save your game first.`} />);
+  };
+  const text = state.missing && !state.minutes ? `Not possible: ${state.missing}.` : state.busy ? (state.minutes ? "Getting ready. This can take a minute." : "Deleting the file.")
+    : state.problem ? `Not in use: ${state.problem}` : state.minutes ? "After this time asleep, the Atlas saves its memory and switches off. Not with the charger, a TV or a monitor connected. Press the power button to go on." : "Sleeps first, and later switches off without losing your game. Saves battery on long breaks.";
+  return <>
+    <PanelSectionRow>
+      <Steps rest label="Hibernate after sleep" selectedOption={state.minutes} rgOptions={HIBERNATE} disabled={state.busy || (!!state.missing && !state.minutes)} onChange={(o) => choose(o.data)} description={text} />
+    </PanelSectionRow>
+    {state.minutes > 0 && state.ready && !state.busy && <PanelSectionRow>
+      <Press layout="below" description="Saves the memory and switches off at once, also with the charger" onClick={async () => { fail("Hibernate", await hibernateNow()); }}>Hibernate now</Press>
+    </PanelSectionRow>}
+  </>;
+}
+
 function sleepText(last: LastSleep | null) {
   if (!last) return "Not known yet: it is measured the next time the Atlas sleeps.";
   if (last.slept === false) return `The Atlas could not go to sleep, so everything kept running${last.blame ? ` (${last.blame})` : ""}.`;
   const parts = [last.minutes === null ? "Length not known yet: that needs internet for the right time" : `Slept ${minutes(last.minutes)}`];
   if (last.deep !== null) parts.push(`${minutes(last.deep)} of it in deep sleep`);
+  if (last.hibernated) parts.push("then saved to the SSD and switched off");
   if (last.used !== null) parts.push(last.plugged ? "charger was connected" : `battery used: ${Math.max(0, last.used).toFixed(1)} %`);
-  const light = last.minutes !== null && last.deep !== null && last.minutes >= 10 && last.deep < last.minutes / 2;
+  const light = !last.hibernated && last.minutes !== null && last.deep !== null && last.minutes >= 10 && last.deep < last.minutes / 2;
   return `${parts.join(", ")}.${light ? " That is little deep sleep, which uses more battery." : ""}`;
 }
 
@@ -1420,12 +1450,13 @@ export default definePlugin(() => {
   const stopCollection = watchCollection();
   const stopUpdates = watchUpdates();
   const stopFilter = watchColourFilter();
+  const stopVrr = watchVrr();
   return {
     name: "Atlas Control",
     titleView: <div className={staticClasses.Title} style={{ display: "flex", alignItems: "center", gap: 8 }}><AtlasIcon />Atlas Control</div>,
     alwaysRender: true, // otherwise a menu on top of the panel makes Decky build it again from the start
     content: <Content />,
     icon: <AtlasIcon />,
-    onDismount() { removeEventListener("xess_update", onUpdate); stopWatching(); removeBadge(); stopCollection(); stopUpdates(); stopFilter(); },
+    onDismount() { removeEventListener("xess_update", onUpdate); stopWatching(); removeBadge(); stopCollection(); stopUpdates(); stopFilter(); stopVrr(); },
   };
 });

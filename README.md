@@ -28,7 +28,10 @@ Everything is in Steam's quick access menu, in five tabs. Switch between them wi
 - **Download with screen off:** while Steam downloads, the power button turns the screen off instead of putting the Atlas to sleep. It then uses at most 8 W, turns the joystick lights off (and the back light, with custom lighting on), and sleeps when Steam is done or the battery drops below 20 %. Press the button again to see the progress, and any other button 4 times to go back to Steam
 - **Wake with a Bluetooth controller**, off by default: turn on a paired controller to wake the Atlas. While this is on, Bluetooth controllers are turned off when it goes to sleep. Tried with an Xbox controller; please tell which others work. Not for controllers with a cable or a USB receiver
 - **Own settings for a game:** power mode, fans, CPU boost, picture and buttons for one game. Your normal settings are back when you close it
-- **Sound after sleep:** corrects a clock that is wrong after waking, which made the sound crackle. **Last sleep** shows the length, the deep sleep and the battery used
+- **VRR per screen:** turns Steam's VRR switch off on a TV or monitor without VRR, so the frame rate slider fits, and on again afterwards
+- **VRR through a dock (alpha)** with HDMI, off by default and at your own risk: it changes the graphics driver while it runs, and the picture can go black. See the changelog for its limits
+- **Hibernate after sleep**, off by default: after some hours asleep the Atlas saves its memory to the SSD and switches off (Bazzite only)
+- **Sound after sleep:** protects the sound service while the Atlas wakes up, and corrects a clock that is wrong after waking, which made the sound crackle. **Last sleep** shows the length, the deep sleep and the battery used
 - **Status:** fan speeds, CPU temperature, power use, power limits, graphics load and clock, and what holds the graphics back
 - **Watts in the overlay:** CPU and GPU power in Steam's performance overlay
 - **Updates** from inside the plugin with one press, or by itself if you turn that on. The old version comes back if a new one does not start
@@ -101,6 +104,8 @@ Download mode, before the screen goes dark and when you press the power button a
 | Picture | New, needs testers | Not tried yet | Not tried yet |
 | Wake with a Bluetooth controller | New, needs testers | Not tried yet | Not tried yet |
 | Own settings for a game | New, needs testers | Not tried yet | Not tried yet |
+| Hibernate after sleep | New, needs testers | Not available | Not available |
+| VRR through a dock | Alpha, at your own risk, one kernel version | Not available | Not available |
 | Clock after sleep | New, needs testers | Not needed without chrony | Not tried yet |
 | OptiScaler | Needs a 7z program | Expected | Expected |
 | XeSS XMX driver | Works | Tested by its maker on another handheld | Expected |
