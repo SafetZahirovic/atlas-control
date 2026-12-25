@@ -2,6 +2,11 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.39.0
+
+- New in Controls: turn the **built-in controller** off, for example to play with another one on a TV. Steam and games then see it as unplugged, so your other controller can be the first one. It comes back by itself when the other controller disconnects, when you restart, and when the plugin stops. Without another controller only the touch screen works, so it comes back after 15 seconds unless you choose *Keep it off*. It needs InputPlumber, which Bazzite has. New and not yet tried on a real device, so save your game first and tell us how it went.
+- Your own fan curve: if **one fan stops**, the curve no longer switches off. The other fan keeps running, faster than your curve asks for, and the panel says which fan is not turning. If both stop, the fans go back to automatic as before. Not yet tried with a fan that really stops. Thanks to Silverplayerx for the report.
+
 ## 0.38.6
 
 - New in System, under Sleep: **Hibernate after sleep**, off by default. After 30 minutes to 8 hours asleep, the Atlas saves its memory to the SSD and switches off, so it uses no battery. The power button brings you back to where you were, in about half a minute. **Hibernate now** does it at once. It needs a file of 24 GB, which is deleted when you turn it off. It only sleeps, as before, with the charger, a TV or a monitor connected, or when a Bazzite update is waiting for a restart. Don't start Windows while the Atlas is hibernated: that can damage files. New and needs testers: "Hibernate now" worked, also with a game open. Going on to hibernation by itself after sleep has not been tried yet. Only on Bazzite.

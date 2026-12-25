@@ -56,6 +56,7 @@ Download mode, before the screen goes dark and when you press the power button a
 
 <img src="images/features/buttons.jpg" width="240" alt="List of changed buttons"> <img src="images/features/vibration.jpg" width="240" alt="Vibration strength, softer mode and tests">
 
+- **Turn off the built-in controller** to play with another one, for example on a TV. It comes back when the other controller disconnects, and after a restart
 - **Button remapping** through InputPlumber: the face buttons, bumpers, stick presses, D-pad, back buttons (M1 and M2), View, Menu, Guide and the Predator button
 - **Tap and hold:** separate actions for holding View, Menu and the Predator button
 - **More actions:** a button can also open the Steam menu, quick access menu or on-screen keyboard, take a screenshot, or do nothing
@@ -97,6 +98,7 @@ Download mode, before the screen goes dark and when you press the power button a
 | Tested on a real Atlas 8 | Yes (Bazzite 45) | **Not yet** | **Not yet** |
 | Power, fans, charge limit, lights, vibration | Works | Expected | Expected |
 | Button remapping | Works | Needs InputPlumber to handle the Atlas 8 | Needs InputPlumber to handle the Atlas 8 |
+| Turn off the built-in controller | New, needs testers | Needs InputPlumber to handle the Atlas 8 | Needs InputPlumber to handle the Atlas 8 |
 | Watts in the overlay | Works | Expected | Expected |
 | Ultra quiet and frozen games in the main menu | New, needs testers | Not tried yet | Not tried yet |
 | Docked mode | New, needs testers | Not tried yet | Not tried yet |

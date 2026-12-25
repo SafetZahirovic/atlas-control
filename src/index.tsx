@@ -16,14 +16,14 @@ interface Lights {
   enabled: boolean; effect: string; left: string; right: string; logo: string; second: string; brightness: number; logo_brightness: number; speed: number;
 }
 interface Result { ok: boolean; error: string | null; note?: string | null; }
-interface Curve { points: number[]; temps: number[]; least: number[]; start: number[]; missing: string | null; now: { temp: number; percent: number } | null; problem: string | null }
+interface Curve { points: number[]; temps: number[]; least: number[]; start: number[]; missing: string | null; now: { temp: number; percent: number } | null; problem: string | null; still?: number | null }
 interface ProfileState { game: number | null; on: boolean; own: string[] }
 interface LastSleep { slept: boolean | null; minutes: number | null; deep: number | null; used: number | null; hibernated?: boolean; plugged: boolean; blame: string | null }
 interface ClockState { on: boolean; error: string | null; problem: string | null; fixed: number | null; sleep: LastSleep | null }
 interface State {
   lights_problem?: string | null;
   supported: boolean; mode?: string | null; fans?: (number | null)[]; temp?: number | null;
-  limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; curve?: Curve; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; dock?: DockState; dock_vrr?: DockVrrState; hibernate?: HibernateState; cpu_boost?: { choice: string; error: string | null }; away?: { quiet: boolean; freeze: boolean; now: boolean; problem: string | null }; badge?: boolean; picture?: PictureState; wake?: { on: boolean; error: string | null }; clock?: ClockState; profile?: ProfileState; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
+  pad?: PadState; limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; curve?: Curve; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; dock?: DockState; dock_vrr?: DockVrrState; hibernate?: HibernateState; cpu_boost?: { choice: string; error: string | null }; away?: { quiet: boolean; freeze: boolean; now: boolean; problem: string | null }; badge?: boolean; picture?: PictureState; wake?: { on: boolean; error: string | null }; clock?: ClockState; profile?: ProfileState; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
 }
 const getState = callable<[], State>("get_state");
 const setMode = callable<[string], Result>("set_mode");
@@ -44,6 +44,9 @@ type Check = { system: string; file: string | null; checks: { name: string; ok: 
 const checkSystem = callable<[], Check>("check_system");
 const setVrr = callable<[boolean], Result>("set_vrr");
 const setWake = callable<[boolean], Result>("set_wake");
+interface PadState { off: boolean; left: number | null; problem: string | null }
+const setPad = callable<[boolean], Result>("set_pad");
+const keepPadOff = callable<[], Result>("keep_pad_off");
 const setProfile = callable<[number, boolean, boolean], Result>("set_profile");
 interface HibernateState { minutes: number; missing: string | null; busy: boolean; ready: boolean; problem: string | null; size: number }
 const setHibernate = callable<[number], Result>("set_hibernate");
@@ -310,6 +313,28 @@ const ACTIONS: Record<string, string> = {
 };
 const usual = (b: string) => (b === "QuickAccess2" ? "Screenshot" : b.endsWith("Hold") ? "None" : b);
 let lastButton = "Guide";
+
+function BuiltIn({ pad, refresh }: { pad: PadState; refresh: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const run = async (job: () => Promise<Result>) => {
+    setBusy(true);
+    try { fail("Built-in controller", await job()); await refresh(); } finally { setBusy(false); }
+  };
+  return (
+    <PanelSection title="Controller">
+      <PanelSectionRow>
+        <ToggleField label="Built-in controller" checked={!pad.off} disabled={busy} onChange={(on) => { run(() => setPad(on)); }}
+          description={pad.off ? "Off for Steam and games, as if it was unplugged. It comes back when your other controller disconnects, and after a restart."
+            : "Turn it off to play with another controller. The touch screen, volume and power buttons keep working."} />
+      </PanelSectionRow>
+      {pad.left !== null && <>
+        <PanelSectionRow><Field label="Keep it off?" focusable description="No other controller is connected, so only the touch screen works. Without an answer it comes back by itself.">{pad.left} s</Field></PanelSectionRow>
+        <PanelSectionRow><Press layout="below" disabled={busy} onClick={() => run(keepPadOff)}>Keep it off</Press></PanelSectionRow>
+      </>}
+      {pad.problem && <PanelSectionRow><Field label="Problem" focusable description={pad.problem} /></PanelSectionRow>}
+    </PanelSection>
+  );
+}
 
 function Buttons() {
   const [state, setState] = useState<ButtonState | null>(null);
@@ -1228,6 +1253,7 @@ function Fans({ saved, curve, mode, disabled, refresh }: { saved: string; curve?
       {curve?.missing && <PanelSectionRow><Field label="No own curve here" description={curve.missing} /></PanelSectionRow>}
       {curve && value === "curve" && saved === "curve" && <>
         {!curve.problem && <PanelSectionRow><Field label="Now">{now}</Field></PanelSectionRow>}
+        {!!curve.still && <PanelSectionRow><Field label={`Fan ${curve.still} is not turning`} focusable description={`It should turn, but reports almost no speed. Fan ${3 - curve.still} now runs faster to help. If this keeps happening, the fan may be broken: choose a lower power limit and ask Acer about the warranty.`} /></PanelSectionRow>}
         <Points curve={curve} />
       </>}
     </Accordion>
@@ -1360,7 +1386,7 @@ function Content() {
         </PanelSection>
       </>}
       {tab === "lights" && state.lights && <Lighting saved={state.lights} problem={state.lights_problem} onSave={(lights) => save({ lights })} />}
-      {tab === "controls" && <><Buttons /><Vibration saved={state.rumble ?? 50} savedSoft={state.soft ?? 0} onSave={(rumble, soft) => save({ rumble, soft })} /></>}
+      {tab === "controls" && <>{state.pad && <BuiltIn pad={state.pad} refresh={refresh} />}<Buttons /><Vibration saved={state.rumble ?? 50} savedSoft={state.soft ?? 0} onSave={(rumble, soft) => save({ rumble, soft })} /></>}
       {tab === "optiscaler" && <>
         <OtherGames />
         <PanelSection title="Library">

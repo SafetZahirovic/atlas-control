@@ -28,6 +28,8 @@ FEED = 3  # seconds; the driver lets go after 10 without a new speed
 SETTLED = 60  # seconds without trouble until a start counts as good
 RETRY, TRIES = 30, 3
 STUCK = 400  # RPM
+ALONE = (50, 75, 100, 100)  # percent, the least while only one of the fans turns
+TURNING = 12  # readings in a row, one minute, until a fan that stood still counts as well again
 
 
 def read(path):
@@ -205,7 +207,7 @@ class Curve:
     def again(self):
         """Forget earlier trouble."""
         self.folder, self.problem, self.failed, self.retry = getattr(self, "folder", None), None, 0, 0
-        self.now = getattr(self, "now", None)
+        self.now, self.still = getattr(self, "now", None), getattr(self, "still", None)
 
     def start(self):
         if read(self.mark) is not None:
@@ -229,7 +231,7 @@ class Curve:
                 await self._leave()
 
     async def _leave(self):
-        self.now = None
+        self.now = self.still = None
         try:
             if self.folder or os.path.exists(LOADED):
                 await asyncio.to_thread(unload)
@@ -291,7 +293,8 @@ class Curve:
             if now < self.retry:
                 return
             self.folder = await asyncio.to_thread(self._load)
-            self.smooth, self.began, self.last, self.sent, self.slow, self.blind = Smooth(), now, now, (None, 0), 0, 0
+            self.smooth, self.began, self.last, self.sent, self.slow, self.blind = Smooth(), now, now, (None, 0), [0, 0], 0
+            self.well = 0
             self.look = now + 10
             self.log("the fan driver is loaded")
         temp = self.temp()
@@ -301,6 +304,8 @@ class Curve:
                 raise RuntimeError("the temperature cannot be read")
             return
         self.blind = 0
+        if self.still:  # the other fan has to carry the heat of both
+            points = [max(pair) for pair in zip(points, ALONE)]
         percent = self.smooth.next(points, temp, now - self.last)
         self.last = now
         if percent != self.sent[0] or now - self.sent[1] >= FEED:
@@ -309,11 +314,26 @@ class Curve:
         self.now = {"temp": temp, "percent": percent}
         if now >= self.look:
             self.look = now + 5
-            speeds = await self.rpm()
-            self.slow = self.slow + 1 if any(s is not None and s < STUCK for s in speeds) else 0
-            if self.slow >= 3:
-                self.failed = TRIES
-                raise RuntimeError("a fan stood still although it should turn. The curve is off")
+            self._watch(await self.rpm())
         if now - self.began > SETTLED:
             self._unmark()
             self.failed, self.problem = 0, None
+
+    def _watch(self, speeds):
+        """One fan that stands still: go on with the other one. Automatic would only slow that one down."""
+        self.slow = [n + 1 if s is not None and s < STUCK else 0 for n, s in zip(self.slow, speeds)]
+        stopped = [i for i, n in enumerate(self.slow) if n >= 3]
+        if stopped and not any(s is not None and s >= STUCK for s in speeds):
+            self.failed = TRIES
+            raise RuntimeError("the fans stood still although they should turn. The curve is off")
+        if stopped:
+            self.well = 0
+            if self.still != stopped[0] + 1:
+                self.still = stopped[0] + 1
+                self.log(f"curve: fan {self.still} stands still although it should turn ({speeds}). The other one runs faster")
+        elif self.still:
+            speed_now = speeds[self.still - 1]
+            self.well = self.well + 1 if speed_now is not None and speed_now >= STUCK else 0
+            if self.well >= TURNING:
+                self.log(f"curve: fan {self.still} turns again")
+                self.still = None

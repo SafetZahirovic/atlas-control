@@ -30,6 +30,7 @@ import atlas_curve as curve
 import atlas_dock as dock
 import atlas_feedback as feedback
 import atlas_lights as light
+import atlas_pad as pad
 import atlas_picture as picture
 import atlas_power as power
 import atlas_profile as profile
@@ -415,7 +416,7 @@ class Plugin:
         self.updater = Updater(decky.DECKY_USER, os.path.dirname(os.path.abspath(__file__)))
         self.update_lock, self.update_task, next_update = asyncio.Lock(), None, next_check
         self.original = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "original-lighting.bin")
-        self.settings = {"keep": False, "mode": None, "lights": dict(DEFAULT_LIGHTS), "strength": None, "soft": 0, "overlay": False, "vrr": False, "vrr_auto": True, "vrr_held": [], "dock_vrr": False, "dock_vrr_screen": None, "screen_off": False, "home_quiet": False, "cpu_boost": "on", "dock": dict(DEFAULT_DOCK), "home_freeze": False, "badge": True, "collections": [], "auto_update": False, "bad_update": None, "picture": dict(picture.NEUTRAL), "picture_own": None, "picture_is_own": False, "wake": False, "clock": True, "hibernate": 0, "buttons": None, "profiles": {}, "before": None, "boost_left": False,
+        self.settings = {"keep": False, "mode": None, "lights": dict(DEFAULT_LIGHTS), "strength": None, "soft": 0, "overlay": False, "vrr": False, "vrr_auto": True, "vrr_held": [], "dock_vrr": False, "pad_off": [], "dock_vrr_screen": None, "screen_off": False, "home_quiet": False, "cpu_boost": "on", "dock": dict(DEFAULT_DOCK), "home_freeze": False, "badge": True, "collections": [], "auto_update": False, "bad_update": None, "picture": dict(picture.NEUTRAL), "picture_own": None, "picture_is_own": False, "wake": False, "clock": True, "hibernate": 0, "buttons": None, "profiles": {}, "before": None, "boost_left": False,
                          "custom": {"watts": 15, "boost": 15, "speed": "balanced"}, "fan": "auto", "curve": list(curve.DEFAULT), "boot": None, "stock": None}
         self.meter, self.gpu, self.boost_error = power.Meter(), power.Graphics(), None
         self.rumble_pad, self.softener, self.pad_strength = None, rumble.Softener(), 50
@@ -489,6 +490,9 @@ class Plugin:
         self.wake, self.wake_lock = wake.Wake(lambda text: decky.logger.info("wake: %s", text)), asyncio.Lock()
         if self.supported and self.settings["wake"]:
             await self.wake.start()
+        self.pad = pad.Pad(self.settings["pad_off"], lambda taken: self._keep("pad_off", taken), lambda text: decky.logger.info("controller: %s", text))
+        if self.supported:
+            self.pad.start()
         self.clock = clock.Clock(lambda text: decky.logger.info("clock: %s", text), self.settings["clock"])
         if self.supported:
             await self.clock.start()
@@ -1109,6 +1113,7 @@ class Plugin:
             await step("the normal power mode", self._enforce())
         if self.supported and boosting != "on":
             await step("CPU boost", asyncio.to_thread(power.set_boost, "on"), 1.5)
+        await step("the built-in controller", self.pad.stop(), 2)
         await step("the buttons", back())
         await step("the sleep watch", self.nap.stop())
         await step("wake", self.wake.stop())  # nobody would turn the controllers off before sleep
@@ -1482,9 +1487,9 @@ class Plugin:
             limit = boost = None
         state["mode"] = None if state["error"] else self._wanted()
         follow = await asyncio.to_thread(systemctl, "is-active", FOLLOW_SERVICE)
-        state.update(hibernate={"minutes": self.settings["hibernate"], "missing": await asyncio.to_thread(hibernate.missing), "busy": self.hibernate.busy, "ready": self.hibernate.ready, "problem": self.hibernate.problem, "size": hibernate.size()}, dock_vrr={"on": self.settings["dock_vrr"], "stage": self.dock_vrr.stage, "problem": self.dock_vrr.problem, "missing": await asyncio.to_thread(dockvrr.missing), "range": self.dock_vrr.target and self.dock_vrr.target[1:3]}, dock={**self.settings["dock"], "docked": self.dock.docked, "last": self.dock.last, "error": self._dock_problem(), "game": await asyncio.to_thread(self.dock.playing) if self.settings["dock"]["games"] else None}, supported=True, temp=cpu_temp(), keep=self.settings["keep"],
+        state.update(pad=self.pad.state(), hibernate={"minutes": self.settings["hibernate"], "missing": await asyncio.to_thread(hibernate.missing), "busy": self.hibernate.busy, "ready": self.hibernate.ready, "problem": self.hibernate.problem, "size": hibernate.size()}, dock_vrr={"on": self.settings["dock_vrr"], "stage": self.dock_vrr.stage, "problem": self.dock_vrr.problem, "missing": await asyncio.to_thread(dockvrr.missing), "range": self.dock_vrr.target and self.dock_vrr.target[1:3]}, dock={**self.settings["dock"], "docked": self.dock.docked, "last": self.dock.last, "error": self._dock_problem(), "game": await asyncio.to_thread(self.dock.playing) if self.settings["dock"]["games"] else None}, supported=True, temp=cpu_temp(), keep=self.settings["keep"],
                      lights=self.settings["lights"], lights_problem=self.ambient.problem, rumble=self.pad_strength if self.settings["strength"] is None else self.settings["strength"], soft=self.settings["soft"], overlay=self.settings["overlay"], screen_off=self.settings["screen_off"], profile={"game": self.game, "on": self._own() is not None, "own": profile.groups(self._own() or {})}, cpu_boost={"choice": self._now("cpu_boost"), "error": power.boost_problem() or self.boost_error}, away={"quiet": self.settings["home_quiet"], "freeze": self.settings["home_freeze"], "now": self._active() != self._here(), "problem": self.away.problem}, badge=self.settings["badge"], picture={"values": self._now("picture"), "own": self._now("picture_own"), "is_own": self._now("picture_is_own"), "filter": self.colour_filter, "error": self.picture_error}, vrr=await asyncio.to_thread(self._vrr), wake=await asyncio.to_thread(self._wake), clock=self._clock(),
-                     limit=limit, boost=boost, charging=power.charging(), watts=await asyncio.to_thread(self.meter.watts), gpu=await asyncio.to_thread(self.gpu.read), custom=self._now("custom"), fan=self._now("fan"), curve={"points": self.settings["curve"], "temps": curve.TEMPS, "least": curve.LEAST, "start": curve.DEFAULT, "missing": curve.missing(), "now": self.curve.now, "problem": self.curve.problem},
+                     limit=limit, boost=boost, charging=power.charging(), watts=await asyncio.to_thread(self.meter.watts), gpu=await asyncio.to_thread(self.gpu.read), custom=self._now("custom"), fan=self._now("fan"), curve={"points": self.settings["curve"], "temps": curve.TEMPS, "least": curve.LEAST, "start": curve.DEFAULT, "missing": curve.missing(), "now": self.curve.now, "problem": self.curve.problem, "still": self.curve.still},
                      steam_tdp=await asyncio.to_thread(power.steam_tdp),
                      follow=follow.stdout.strip() == "active")
         return state
@@ -1704,6 +1709,24 @@ class Plugin:
             self._save()
         return {"ok": True, "error": None}
 
+    async def set_pad(self, on):
+        """The built-in controller. Off never lasts longer than the plugin or the device runs."""
+        if not self.supported:
+            return {"ok": False, "error": "not supported"}
+        try:
+            await self.pad.set(not on)
+        except Exception as e:
+            decky.logger.error("controller: %s", e)
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "error": None}
+
+    async def keep_pad_off(self):
+        try:
+            await self.pad.hold()
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "error": None}
+
     async def set_wake(self, on):
         """Let Bluetooth controllers wake the device, and turn them off before it sleeps"""
         if not self.supported:
@@ -1822,7 +1845,7 @@ class Plugin:
         jobs = (("Power modes", self.ec.mode), ("Fan speeds", fans), ("Own fan curve", own_curve), ("Power limit", limits), ("CPU boost", lambda: system.need(not power.boost_problem(), power.boost_problem()) and None), ("Charge limit", lambda: f"{self.ec.charge_limit()} %"),
                 ("Joystick lights", rings), ("Logo light", logo), ("Ambilight", lambda: ambient.possible() and None), ("Vibration strength", motors),
                 ("Vibration device", lambda: system.need(rumble.find_pad(), "gamepad not found") and None),
-                ("Button remapping", lambda: buttons.device() and None), ("Watts in the overlay", overlay),
+                ("Button remapping", lambda: buttons.device() and None), ("Turn off the built-in controller", lambda: system.need(pad.pads(pad.kinds(buttons.device())) or self.pad.off, "no gamepad found") and None), ("Watts in the overlay", overlay),
                 ("Downloads with the screen off", lambda: system.need(screen.buttons(), "power button not found") and None), ("VRR from 28 Hz", refresh), ("VRR through a dock", lambda: system.need(not dockvrr.missing(), dockvrr.missing()) and None), ("Picture", lambda: self.picture.possible() and None), ("Wake with a controller", lambda: self.wake.possible() and None), ("Clock after sleep", clock.possible), ("Hibernate after sleep", lambda: system.need(not hibernate.missing(), hibernate.missing()) and None), ("Docked mode", dock.possible),
                 ("OptiScaler download", lambda: system.need(any(system.has(p) for p in ("7z", "7zz", "7za", "bsdtar")), "no 7z program") and None),
                 ("XeSS XMX installer", lambda: system.need(system.has("runuser") and system.has("curl"), "runuser or curl missing") and None))
