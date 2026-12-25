@@ -2,6 +2,12 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.36.1
+
+- **3x and 4x frame generation stayed at 2x.** Intel's library only allows more when the XeSS XMX driver is told so in the game's launch options, and the plugin never did that. It now adds what is needed when you choose 3x or 4x, and takes it out again with 2x or Off. If you had already chosen 3x or 4x, press "Update or repair" once. Then restart the game. Thanks to mparry96 for finding the launch options. Good to know: Witchfire crashed once at 3x, at the moment the frame rate limit was changed. It did not happen again in later tries. To be safe, set the limit before you start the game.
+- **OptiScaler for non-Steam games:** Windows games that you added to Steam yourself are now in the list too, with XeSS, FSR and frame generation. It works when Steam starts the game's own .exe file with Proton. Games that Heroic, Lutris or another launcher starts are listed, but only say why it is not possible yet. New: not yet tried with a real non-Steam game.
+- **Your own fan curve on SteamOS** (experimental, off by default): SteamOS has nothing to build the small fan driver with, so drivers for its kernels 7.2.15 (3.9.3), 7.3.5, 7.3.8 and 7.3.9 now come with the plugin. For other SteamOS kernels the panel says that there is none yet. New and not yet tried on SteamOS, so testers are very welcome.
+
 ## 0.36.0
 
 - New: **own settings for a game**. Start the game, open the panel and turn on "Own settings for ..." at the top. What you then change in power mode, fans, CPU boost, picture and buttons only counts for that game. Everything else follows your normal settings, and those are back when you close the game. Turning the switch off keeps the game's settings for later. New and needs testers.

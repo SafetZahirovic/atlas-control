@@ -1,4 +1,4 @@
-"""Put OptiScaler into one Steam game's folder and take it out again.
+"""Put OptiScaler into one game's folder and take it out again.
 
 Runs as the desktop user (never root), started by atlas_optiscaler.py. Prints JSON.
 """
@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import sys
 import time
 import zlib
@@ -29,6 +30,14 @@ FRAMEGEN = (("dlssg", re.compile(r"^(nvngx_dlssg|sl\.dlss_g)\.dll$", re.I)),
 FG_SOURCES = ("dlssg", "fsrfg", "upscaler")
 NOT_NEEDED = re.compile(r"(\.(bat|sh|txt|md|reg|pdf|url)$)|^licenses?(/|$)|^!", re.I)
 NOT_GAMES = re.compile(r"^(proton\b|steam linux runtime|steamworks common|steamvr)", re.I)
+
+# Non-Steam games: programs that start the game themselves, so Steam's launch options may not reach it.
+LAUNCHERS = (("Heroic", re.compile(r"heroic", re.I)), ("Lutris", re.compile(r"lutris", re.I)), ("Bottles", re.compile(r"usebottles|bottles-cli", re.I)),
+             ("Faugus", re.compile(r"faugus", re.I)), ("the Epic Games Launcher", re.compile(r"epicgames(launcher\.exe|\.launcher:)", re.I)),
+             ("GOG Galaxy", re.compile(r"galaxyclient\.exe", re.I)), ("the EA app", re.compile(r"(ealauncher|eadesktop|origin)\.exe|(origin2?|link2ea)://", re.I)),
+             ("Ubisoft Connect", re.compile(r"(upc|ubisoftconnect|ubisoftgamelauncher)\.exe|uplay://", re.I)), ("Battle.net", re.compile(r"battle\.net", re.I)))
+PROGRAM_DIR = re.compile(r"^(win64|win32|wingdk|x64|x86|x86_64|bin|bin64|binaries)$", re.I)  # the game itself is further up
+SHARED_DIR = re.compile(r"^(downloads?|desktop|documents|games?|roms|public|drive_[a-z]|program files( \(x86\))?|programdata|users|common|steamapps|gog games|epic games|heroic)$", re.I)
 
 
 # FSR 4.1.2 for Intel's XMX cores (nitec's build). ClawDeck puts these files on the machine; they are
@@ -89,7 +98,99 @@ def libraries():
     return list(dict.fromkeys(os.path.realpath(p) for p in paths))
 
 
+def read_vdf(data):
+    """Steam's binary format, as in shortcuts.vdf"""
+    def text(at):
+        end = data.index(b"\0", at)
+        return data[at:end].decode(errors="surrogateescape"), end + 1
+
+    def block(at):
+        out = {}
+        while data[at] != 8:
+            kind = data[at]
+            key, at = text(at + 1)
+            if kind == 0:
+                out[key.lower()], at = block(at)
+            elif kind == 1:
+                out[key.lower()], at = text(at)
+            elif kind == 2:
+                out[key.lower()], at = struct.unpack_from("<I", data, at)[0], at + 4
+            else:
+                raise ValueError("unknown kind of value")
+        return out, at + 1
+    return block(0)[0]
+
+
+def user_folders():
+    """The Steam account that is signed in, or all of them if that is not clear"""
+    root = os.path.expanduser("~/.local/share/Steam")
+    try:
+        with open(f"{root}/config/loginusers.vdf", errors="replace") as f:
+            recent = re.findall(r'"(\d{17})"\s*\{[^}]*"MostRecent"\s*"1"', f.read(), re.I)
+    except OSError:
+        recent = []
+    mine = [f"{root}/userdata/{int(i) - 76561197960265728}" for i in recent]
+    return [p for p in mine if os.path.isdir(p)] or glob.glob(f"{glob.escape(root)}/userdata/*")
+
+
+def shared(folder):
+    """Is this a place with more in it than one game?"""
+    home = os.path.realpath(os.path.expanduser("~"))
+    return os.path.commonpath([folder, home]) == folder or os.path.ismount(folder) or bool(SHARED_DIR.match(os.path.basename(folder)))
+
+
+def game_folder(program, start):
+    """-> the top folder of the game, so that anti-cheat next to it is seen too"""
+    folder = os.path.dirname(os.path.realpath(program))
+    top = folder
+    if PROGRAM_DIR.match(os.path.basename(top)):
+        while PROGRAM_DIR.match(os.path.basename(top)):
+            top = os.path.dirname(top)
+        if os.path.basename(os.path.dirname(folder)).lower() == "binaries":  # Unreal: Game/Project/Binaries/Win64
+            top = os.path.dirname(top)
+        if shared(top):
+            top = folder
+    if start and os.path.isabs(start) and os.path.isdir(start):
+        start = os.path.realpath(start)
+        if os.path.commonpath([start, top]) == start and not shared(start):
+            top = start
+    return top
+
+
+def shortcuts():
+    """Windows games that were added to Steam by hand. "problem" says why one can't be changed."""
+    out = {}
+    for user in user_folders():
+        try:
+            with open(f"{user}/config/shortcuts.vdf", "rb") as f:
+                entries = read_vdf(f.read()).get("shortcuts", {}).values()
+        except (OSError, ValueError, IndexError, struct.error, RecursionError):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict) or not isinstance(entry.get("appid"), int) or not entry.get("appname"):
+                continue
+            exe, start = str(entry.get("exe", "")).strip(), str(entry.get("startdir", "")).strip().strip('"')
+            program = exe[1:].partition('"')[0] if exe.startswith('"') else exe
+            # Heroic also installs into a folder with its name, so the folder of an .exe says nothing
+            started = os.path.basename(program) if program.lower().endswith(".exe") else exe
+            found = {"appid": entry["appid"], "name": entry["appname"], "dir": "", "shortcut": True, "problem": None}
+            launcher = next((name for name, pattern in LAUNCHERS if pattern.search(f"{started} {entry.get('launchoptions', '')}")), None)
+            if launcher:
+                found["problem"] = f"{found['name']} is started by {launcher}. For now this only works if you add the game's own .exe file to Steam"
+            elif not program.lower().endswith(".exe"):
+                continue  # a Linux program
+            elif not os.path.isfile(program):
+                found["problem"] = f"{program} was not found"
+            else:
+                found["dir"] = game_folder(program, start)
+                if shared(found["dir"]):
+                    found["problem"] = f"the game is not in a folder of its own, but in {found['dir']}"
+            out[found["appid"]] = found
+    return list(out.values())
+
+
 def games():
+    """The games from Steam"""
     out = {}
     for library in libraries():
         for manifest in glob.glob(f"{glob.escape(library)}/steamapps/appmanifest_*.acf"):
@@ -104,9 +205,16 @@ def games():
     return sorted(out.values(), key=lambda g: g["name"].lower())
 
 
+def all_games():
+    """For the panel. Everything about XeSS badges uses only the games from Steam."""
+    return sorted(games() + shortcuts(), key=lambda g: g["name"].lower())
+
+
 def game(appid):
-    for item in games():
+    for item in games() + shortcuts():
         if item["appid"] == int(appid):
+            if item.get("problem"):
+                raise Problem(item["problem"])
             return item
     raise Problem("the game is not installed")
 
@@ -386,7 +494,16 @@ def remove(appid):
     info = inspect(appid)
     if not info["installed"]:
         raise Problem("OptiScaler is not installed in this game")
-    return {"old": loads(remove_files(os.path.realpath(f"{info['dir']}/{info['installed']['folder']}")))}
+    fg = multiplier(appid)["fg"]
+    return {"old": loads(remove_files(os.path.realpath(f"{info['dir']}/{info['installed']['folder']}"))), "fg": fg}
+
+
+def multiplier(appid):
+    """What the launch options need to know. A game with 3x or 4x needs more than OptiScaler's settings."""
+    try:
+        return {"fg": settings(appid)["fg"]}
+    except (Problem, OSError):
+        return {"fg": 0}
 
 
 def has_fsr(record):
@@ -513,7 +630,7 @@ def install(appid, relative, dll, package, version, upscaler, helper=None):
             os.remove(f"{folder}/.atlas-partial")
         remove_files(folder)
         raise
-    return {"new": loads(record), "old": old}
+    return {"new": loads(record), "old": old, **multiplier(appid)}
 
 
 def tell_game(folder, words):
@@ -624,7 +741,7 @@ def spoof_again(ini, before):
 if __name__ == "__main__":
     request = json.loads(sys.argv[1])
     try:
-        action = {"games": games, "inspect": inspect, "has_xess": has_xess, "with_xess": with_xess, "install": install, "remove": remove,
+        action = {"games": all_games, "inspect": inspect, "has_xess": has_xess, "with_xess": with_xess, "install": install, "remove": remove,
                   "settings": settings, "save": save_settings, "live": tell_game, "switch": switch, "patcher": patcher}[request["action"]]
         print(json.dumps({"ok": True, "result": action(*request["args"])}))
     except (Problem, OSError) as e:

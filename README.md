@@ -16,7 +16,7 @@ Everything is in Steam's quick access menu, in five tabs. Switch between them wi
 
 - **Power modes:** Ultra quiet 12 W, Quiet 15 W, Balanced 20 W, Performance 25 W and Turbo 30 W (40 W while charging)
 - **Custom mode:** a steady limit (P1) of 8-40 W, short bursts (P2) up to 65 W, and low, balanced or high processor speed
-- **Fans:** Automatic, Quiet or Balance (the fastest), used in every power mode. Or **your own curve** (experimental): choose the fan speed at four temperatures. The plugin builds a small driver for it on your device. Needs Secure Boot to be off and has only been tried on Bazzite
+- **Fans:** Automatic, Quiet or Balance (the fastest), used in every power mode. Or **your own curve** (experimental): choose the fan speed at four temperatures. It needs a small driver, which the plugin builds on your device. SteamOS can't do that, so drivers for some of its kernels are included (built with `steamos/build.sh`). Needs Secure Boot to be off. Works on Bazzite, not yet tried on SteamOS
 - **Keep this mode:** uses the same mode again after a restart
 - **Docked**, off by default: a running game takes the resolution of your TV or monitor, up to a limit you choose, and goes back in handheld. No restart needed. Also a separate power mode while docked. Works in borderless, and not in every game. Games with anti-cheat are left alone if the plugin finds it, unless you turn it on at your own risk
 - **CPU boost:** on, capped at 3.1 GHz to lower heat peaks, or completely off (1.5 to 1.9 GHz)
@@ -66,6 +66,7 @@ Download mode, before the screen goes dark and when you press the power button a
 <img src="images/features/optiscaler.jpg" width="240" alt="OptiScaler added to a game"> <img src="images/features/frame-generation.jpg" width="240" alt="Frame generation settings">
 
 - Adds [OptiScaler](https://github.com/optiscaler/OptiScaler) to single games, and removes it again
+- Also for Windows games you added to Steam yourself, if Steam starts the game's own .exe file (not through Heroic, Lutris or another launcher)
 - Adds [OptiPatcher](https://github.com/optiscaler/OptiPatcher) to games it knows, so they offer DLSS and frame generation without pretending to have an NVIDIA GPU
 - Shows which upscalers a game has, tells you when it already supports XeSS, and refuses games where it finds anti-cheat software
 - **XeSS badge** on covers in the library, on a game's page and in Steam's search (also for games in the store), for games known to support XeSS, installed or not. You can turn it off

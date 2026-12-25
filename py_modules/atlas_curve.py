@@ -1,6 +1,7 @@
 """Your own fan curve: temperature -> fan speed, through a small kernel driver (atlas_fan.c).
 
 Linux has no driver for the fans of the Atlas 8, so this one is built for the running kernel at every start of the curve.
+SteamOS has nothing to build it with, so drivers for its kernels come with the plugin (steamos/build.sh).
 Whatever happens to this program, the driver gives the fans back to the firmware after 10 seconds without a new speed.
 """
 import asyncio
@@ -15,6 +16,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODULES, HWMON, SELINUX, LOADED = "/lib/modules", "/sys/class/hwmon", "/sys/fs/selinux/enforce", "/sys/module/atlas_fan"
 LOCKDOWN, SIGNED = "/sys/kernel/security/lockdown", "/sys/module/module/parameters/sig_enforce"
+READY = f"{HERE}/steamos"
 RUN = "/run/aw/fan"  # only root can write here, and it is empty after a restart
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 
@@ -96,11 +98,21 @@ class Smooth:
 
 
 # ---- the driver -------------------------------------------------------------
+def ready():
+    """-> the driver that came with the plugin for exactly this kernel, or None"""
+    path = f"{READY}/{platform.release()}.ko"
+    return path if os.path.isfile(path) else None
+
+
 def missing():
     """-> why the driver cannot work on this system, or None"""
     kernel = f"{MODULES}/{platform.release()}/build"
     if "[none]" not in (read(LOCKDOWN) or "[none]") or read(SIGNED) in ("Y", "1"):
         return "Secure Boot is on, so Linux only accepts signed drivers"
+    if ready():
+        return next((f"This system has no {p}" for p in ("insmod", "rmmod") if not shutil.which(p, path=ENV["PATH"])), None)
+    if "-neptune-" in platform.release():
+        return f"Atlas Control has no fan driver for this SteamOS kernel yet ({platform.release()})"
     if not os.path.exists(f"{kernel}/Makefile"):
         return "This system has no files to build a driver for its kernel"
     if "CONFIG_CC_IS_GCC=y" not in (read(f"{kernel}/include/config/auto.conf") or ""):
@@ -116,9 +128,12 @@ def tool(*command, seconds=20):
 
 
 def build():
-    """-> the driver, built for the running kernel"""
+    """-> the driver for the running kernel, built here unless it came with the plugin"""
     shutil.rmtree(RUN, ignore_errors=True)
     os.makedirs(RUN, mode=0o700)
+    if ready():
+        shutil.copyfile(ready(), f"{RUN}/atlas_fan.ko")
+        return f"{RUN}/atlas_fan.ko"
     shutil.copyfile(f"{HERE}/atlas_fan.c", f"{RUN}/atlas_fan.c")
     with open(f"{RUN}/Makefile", "w") as f:
         f.write("obj-m := atlas_fan.o\n")

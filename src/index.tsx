@@ -8,7 +8,7 @@ import { CollectionSwitch, watchCollection } from "./collection";
 import { Feedback } from "./feedback";
 import { Picture, PictureState, watchColourFilter } from "./picture";
 import { Updates, useMenuOpen, watchUpdates } from "./update";
-import { switchOverrides } from "./launch";
+import { multiplier, switchOverrides } from "./launch";
 import { Overview, Splash } from "./splash";
 
 interface Lights {
@@ -88,7 +88,7 @@ const getXess = callable<[], Xess | null>("get_xess");
 const xessAction = callable<[string], boolean>("xess_action");
 
 interface Reply<T> { ok: boolean; error: string | null; result: T | null }
-interface Game { appid: number; name: string }
+interface Game { appid: number; name: string; shortcut?: boolean }
 interface GameInfo extends Game {
   folders: string[]; upscalers: string[]; anticheat: boolean; dll: string; dlls: string[];
   installed: { folder: string; version: string; dll: string; upscaler: string; live: string | null; fsr: boolean } | null;
@@ -96,8 +96,8 @@ interface GameInfo extends Game {
 }
 const optiGames = callable<[], Reply<Game[]>>("opti_games");
 const optiInspect = callable<[number], Reply<GameInfo>>("opti_inspect");
-const optiInstall = callable<[number, string, string, string], Reply<{ new: string[]; old: string[] }>>("opti_install");
-const optiRemove = callable<[number], Reply<{ old: string[] }>>("opti_remove");
+const optiInstall = callable<[number, string, string, string], Reply<{ new: string[]; old: string[]; fg: number }>>("opti_install");
+const optiRemove = callable<[number], Reply<{ old: string[]; fg: number }>>("opti_remove");
 interface Settings {
   appid: number; name: string; upscaler: string; sharpness: number; ratio: number; fps: boolean;
   fg: number; fg_source: string; fg_found: string[]; hud: boolean; driver: boolean; spoof: boolean;
@@ -689,7 +689,10 @@ async function changeOptions(appid: number, change: (old: string) => string, man
     showModal(<ConfirmModal bAlertDialog strTitle="Change the launch options yourself" strDescription={`Steam did not answer. ${manual}`} />);
     return;
   }
-  if (change(old) !== old) steamApps().SetAppLaunchOptions(appid, change(old));
+  if (change(old) === old) return;
+  // Games that were added by hand have numbers from 2^31 on, and a call of their own.
+  if (appid >= 2 ** 31) steamApps().SetShortcutLaunchOptions(appid, change(old));
+  else steamApps().SetAppLaunchOptions(appid, change(old));
 }
 
 /** OptiScaler only listens inside the game, so close Steam's menu first and then press the key. */
@@ -766,7 +769,7 @@ const RATIOS = [
 ];
 
 // Settings that are chosen but not written yet, so a panel that opens meanwhile doesn't show the old ones.
-const unsaved = new Map<number, { value: Settings; timer: number }>();
+const unsaved = new Map<number, { value: Settings; timer: number; fg: boolean }>();
 let writes = 0;
 
 function SavedSettings({ appid, live, ask }: { appid: number; live: Live["now"]; ask: (c: Record<string, number>) => Promise<string | null> }) {
@@ -788,7 +791,7 @@ function SavedSettings({ appid, live, ask }: { appid: number; live: Live["now"];
   }, []);
   if (!s) return null;
   const change = (part: Partial<Settings>) => {
-    const entry = { value: { ...(unsaved.get(appid)?.value ?? s), ...part }, timer: 0 };
+    const entry = { value: { ...(unsaved.get(appid)?.value ?? s), ...part }, timer: 0, fg: "fg" in part || !!unsaved.get(appid)?.fg };
     window.clearTimeout(unsaved.get(appid)?.timer);
     unsaved.set(appid, entry);
     setS(entry.value);
@@ -799,6 +802,9 @@ function SavedSettings({ appid, live, ask }: { appid: number; live: Live["now"];
       writes++;
       fail("Settings", r);
       const game = current.current;
+      if (r.ok && v.fg !== -1 && (entry.fg || v.fg >= 3)) {
+        await changeOptions(appid, (o) => multiplier(o, v.fg), v.fg >= 3 ? `Add this to the game's launch options: ${multiplier("", v.fg)}` : "Remove XESS_FG from the game's launch options.");
+      }
       if (r.ok && game.live) {
         const now: Record<string, number> = { sharp: v.sharpness, ratio: v.ratio, fps: v.fps ? 1 : 0 };
         if (game.live.ready && v.fg !== -1) now.fg = v.fg;
@@ -839,7 +845,7 @@ function SavedSettings({ appid, live, ask }: { appid: number; live: Live["now"];
         <Steps label="Multiplier" selectedOption={s.fg} onChange={(o) => change({ fg: o.data })}
           description={live && !live.ready && s.fg > 0 ? "Restart the game to use this. It was off when the game started."
             : s.driver && s.spoof ? 'Only 2x works while "Show an NVIDIA GPU" is on'
-            : live && s.fg > live.max + 1 ? `This game only offers up to ${live.max + 1}x right now`
+            : live && s.fg > live.max + 1 ? `The running game is limited to ${live.max + 1}x. Restart it to use ${s.fg}x.`
             : s.fg === -1 ? "You set this up in OptiScaler's menu. Choosing something here replaces it." : !s.driver ? "3x and 4x need the XeSS XMX driver" : undefined}
           rgOptions={[...(s.fg === -1 ? [{ data: -1, label: "Set in OptiScaler" }] : []), { data: 0, label: "Off" }, { data: 2, label: "2x" },
             ...(s.driver ? [{ data: 3, label: "3x" }, { data: 4, label: "4x" }] : [])]} />
@@ -963,9 +969,9 @@ function OtherGames() {
   const install = (g: GameInfo, use = { folder, dll, upscaler }) => work(async () => {
     const r = await optiInstall(g.appid, use.folder, use.dll, use.upscaler);
     if (!r.ok || !r.result) return r.error;
-    const { new: after, old: before } = r.result;
-    await changeOptions(g.appid, (o) => switchOverrides(o, before, after),
-      `Use these launch options: ${switchOverrides("", [], after)}`);
+    const { new: after, old: before, fg } = r.result;
+    const change = (o: string, from: string[]) => { const next = switchOverrides(o, from, after); return fg >= 3 ? multiplier(next, fg) : next; };
+    await changeOptions(g.appid, (o) => change(o, before), `Use these launch options: ${change("", [])}`);
     toaster.toast({ title: g.name, body: `Now set to ${UPSCALER_NAMES[use.upscaler]}. Used the next time the game starts.` });
     return null;
   });
@@ -1007,8 +1013,8 @@ function OtherGames() {
   const remove = (g: GameInfo) => work(async () => {
     const r = await optiRemove(g.appid);
     if (!r.ok || !r.result) return r.error;
-    const { old } = r.result;
-    await changeOptions(g.appid, (o) => switchOverrides(o, old, []), "Remove WINEDLLOVERRIDES from the game's launch options.");
+    const { old, fg } = r.result;
+    await changeOptions(g.appid, (o) => { const next = switchOverrides(o, old, []); return fg >= 3 ? multiplier(next, 0) : next; }, "Remove WINEDLLOVERRIDES, XESS_FG and DXVK_CONFIG from the game's launch options.");
     return null;
   });
   const usable = info && !info.anticheat && !info.clawdeck && info.folders.length > 0;
@@ -1020,7 +1026,7 @@ function OtherGames() {
     <PanelSection title="OptiScaler">
       <PanelSectionRow>
         <Choice label="Game" strDefaultLabel="Choose a game" selectedOption={chosen} disabled={!!step}
-          rgOptions={games.map((g) => ({ data: g.appid, label: g.name }))} onChange={(o) => load(o.data)} />
+          rgOptions={games.map((g) => ({ data: g.appid, label: g.shortcut ? `${g.name} (non-Steam)` : g.name }))} onChange={(o) => load(o.data)} />
       </PanelSectionRow>
       {checking && <PanelSectionRow><Field label="Checking the game" description="Large games can take a moment" /></PanelSectionRow>}
       {info?.has_xess && <PanelSectionRow><Field label="This game supports XeSS" description="OptiScaler may not be needed. Look for XeSS in the game's graphics settings first." /></PanelSectionRow>}
@@ -1202,7 +1208,7 @@ function Fans({ saved, curve, mode, disabled, refresh }: { saved: string; curve?
       const back = () => { waiting.current = false; setValue(saved); };
       if (fans !== "curve" || saved === "curve") use();
       else showModal(<ConfirmModal strTitle="Your own curve (experimental)" strOKButtonText="Use my curve" onOK={use} onCancel={back}
-        strDescription="Linux has no driver for these fans, so the plugin builds a small one on your device and loads it. It is new and has only been tried on one Atlas 8. If the device freezes, hold the power button to restart it: the curve is then off. If the plugin stops, the fans go back to automatic within 10 seconds." />);
+        strDescription="Linux has no driver for these fans, so the plugin loads a small one of its own. It is new and has only been tried on one Atlas 8 with Bazzite, not yet on SteamOS. If the device freezes, hold the power button to restart it: the curve is then off. If the plugin stops, the fans go back to automatic within 10 seconds." />);
     }, 700);
   };
   const choices = curve && (!curve.missing || saved === "curve") ? [...FANS, OWN] : FANS;

@@ -47,6 +47,9 @@ jobs:
           npx tsc --noEmit
           pipx run pyflakes==4.1.0 main.py py_modules/*.py
 
+      - name: Check that the SteamOS drivers belong to the source
+        run: sha256sum -c steamos/drivers.sha256
+
       - name: Build the zip
         run: ./package.sh
 
