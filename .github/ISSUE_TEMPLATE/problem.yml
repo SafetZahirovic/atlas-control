@@ -43,7 +43,7 @@ body:
       label: Report
       description: |
         It is easier from inside the plugin: Send feedback, at the bottom of the System tab. There you can also choose Save as a file. Then drag atlas-report.txt from your home folder in here.
-        If the plugin doesn't open, the README has a command that makes the file.
+        If the plugin doesn't open, [this page](https://github.com/SafetZahirovic/atlas-control/blob/main/docs/help.md#the-plugin-doesnt-open) has a command that makes the file.
     validations:
       required: true
   - type: input
