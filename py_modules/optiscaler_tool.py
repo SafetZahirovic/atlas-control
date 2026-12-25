@@ -46,11 +46,23 @@ FSR_FILES = {
     "amd_fidelityfx_upscaler_dx12.dll": "a609f609a3ef29ddff59adfbd27dc417bf68fcd865383b2529987a7eff1081ac",
     "fsr-original.dll": "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace",
 }
-# OptiScaler selects an FSR model by its position in a list, which differs between versions.
-FSR_INDEX = {"v0.9.5": {"fsr": "7", "fsr-lite": "10"}}
+# OptiScaler selects an FSR model by its position in the list of nitec's file, as read from a running game: 0-5 are 4.0.2X,
+# 6 is 4.1.2X, 7 and 8 its Skip and QSkip, 9 is 4.1.2X Lite, 10 its Skip, and from 11 on they are DLSS models.
+FSR_INDEX = {"v0.9.5": {"fsr": "6", "fsr-lite": "9"}}
 UPSCALER_CHOICES = ("xess", "fsr", "fsr-lite")
 # The helper that changes settings in a running game (live/atlas-live.c). It only knows this version.
 LIVE_VERSION, LIVE_FOLDER, LIVE_FILE = "v0.9.5", "atlas-live", "atlas-live.asi"
+
+# The nightly builds (version 10) keep their files in a folder of their own, and have other settings.
+NIGHTLY = re.compile(r"nightly-\d{8}")
+# They take the FSR files as an extra upscaler of their own. It lists the same models as in v0.9.5, as both ask this very file.
+NIGHTLY_FSR = "atlas-xmx"
+NIGHTLY_FILES = tuple(f"OptiScaler/{n}.dll" for n in ("libxess", "libxess_dx11", "libxess_fg", "libxell"))
+# Every setting this plugin changes. They mean the same in both versions, so they are taken along.
+OWN_SETTINGS = (("Sharpness", "OverrideSharpness"), ("Sharpness", "Sharpness"), ("UpscaleRatio", "UpscaleRatioOverrideEnabled"),
+                ("UpscaleRatio", "UpscaleRatioOverrideValue"), ("Menu", "ShowFps"), ("Spoofing", "Dxgi"), ("FrameGen", "Enabled"),
+                ("FrameGen", "FGInput"), ("FrameGen", "FGOutput"), ("XeFG", "InterpolationCount"), ("OptiFG", "HUDFix"),
+                ("Menu", "ShortcutKey"), ("Menu", "FGShortcutKey"), ("Menu", "FpsShortcutKey"), ("Menu", "FpsCycleShortcutKey"))
 
 # The games OptiPatcher v0.42 knows, by program file, from its source (dllmain.cpp). UE: *-win64-shipping.exe or *-wingdk-shipping.exe.
 PATCHER_FILE = "OptiPatcher.asi"
@@ -281,7 +293,7 @@ def inspect(appid, details=True):
     found = game(appid)
     base = found["dir"]
     folders, upscalers, protected, installed, other, foreign = {}, set(), False, None, False, False
-    framegen = set()
+    framegen, owned = set(), set()
     for path, dirs, files in os.walk(base):
         depth = os.path.relpath(path, base).count(os.sep)
         protected = protected or any(ANTICHEAT.match(n) for n in dirs + files)
@@ -290,15 +302,14 @@ def inspect(appid, details=True):
             with open(f"{path}/{MANIFEST}") as f:
                 data = json.load(f)
             installed = {"folder": os.path.relpath(path, base), "version": data["version"], "dll": data["dll"],
-                         "upscaler": data.get("upscaler", "xess"), "live": data.get("live"), "fsr": has_fsr(data),
+                         "upscaler": data.get("upscaler", "xess"), "live": data.get("live"), "fsr": has_fsr(data), "nightly": is_nightly(data["version"]),
                          "patcher": {"on": bool(data.get("patcher")), "known": patchable(files), "can": bool(data.get("live")) and patchable(files)}}
-            ours = {f["path"] for f in data["files"] if not f["backup"]}
+            owned.update(os.path.normpath(f"{path}/{f['path']}") for f in data["files"] if not f["backup"])
         else:
-            ours = set()
             # OptiScaler from elsewhere: its XeSS files look like the game's own.
             foreign = foreign or any(n.lower() in ("optiscaler.ini", "optiscaler.dll") for n in files)
         for name in files:
-            if name in ours:
+            if os.path.normpath(f"{path}/{name}") in owned:
                 continue
             for label, pattern in UPSCALERS:
                 if pattern.match(name):
@@ -333,6 +344,46 @@ def set_ini(text, values):
         if not count:
             raise Problem(f"OptiScaler.ini has no {key} setting; this version is not supported")
     return text
+
+
+def fsr_index(version):
+    """-> the position of each FSR model, or None if this version is not known to work with the files"""
+    return FSR_INDEX.get("v0.9.5" if is_nightly(version) else version)
+
+
+def is_nightly(version):
+    return bool(NIGHTLY.fullmatch(version))
+
+
+def all_values(text):
+    """-> [(section, key, value)] of an OptiScaler.ini"""
+    out, section = [], None
+    for line in text.splitlines():
+        if match := re.match(r"\[([^\]]+)\][ \t]*$", line):
+            section = match[1]
+        elif section and (match := re.match(r"(\w+)[ \t]*=[ \t]*([^;]*)", line)):
+            out.append((section, match[1], match[2].strip()))
+    return out
+
+
+def take_along(new, old, everything):
+    """The settings somebody chose, put into the OptiScaler.ini of another version. Without everything: only those of this plugin."""
+    known = {(s.lower(), k.lower()) for s, k, _ in all_values(new)}
+    own = {(s.lower(), k.lower()) for s, k in OWN_SETTINGS}
+    for section, key, value in all_values(old):
+        at = section.lower(), key.lower()
+        if value and value.lower() != "auto" and at in known and (everything or at in own):
+            new = set_value(new, section, key, value)
+    return new
+
+
+def check_nightly(sources, ini):
+    """These builds change almost daily. One this plugin does not know must not get into a game."""
+    known = {(s.lower(), k.lower()) for s, k, _ in all_values(ini)}
+    needed = [*OWN_SETTINGS, ("Upscalers", "Dx12Upscaler"), ("Upscalers", "Dx11Upscaler"), ("Upscalers", "VulkanUpscaler"), ("FSR", "UpscalerIndex")]
+    gone = [k for s, k in needed if (s.lower(), k.lower()) not in known] + [f for f in NIGHTLY_FILES if f not in sources]
+    if gone:
+        raise Problem(f"Atlas Control does not know this nightly yet ({gone[0]} is missing). Nothing was changed")
 
 
 SHORTCUTS = {"menu": ("ShortcutKey", 0x2D), "framegen": ("FGShortcutKey", 0x23),
@@ -523,7 +574,18 @@ def upscaler_settings(ini, upscaler, version):
     # The FSR 3.1/4 backend is called fsr31 or ffx, depending on the version.
     above = re.split(r"(?mi)^Dx12Upscaler[ \t]*=", ini)[0]
     comment = re.split(r"(?m)^\w+[ \t]*=.*$", above)[-1]
-    return {"Dx12Upscaler": "ffx" if re.search(r"\bffx\b", comment) and "fsr31" not in comment else "fsr31", "UpscalerIndex": FSR_INDEX[version][upscaler]}
+    return {"Dx12Upscaler": "ffx" if re.search(r"\bffx\b", comment) and "fsr31" not in comment else "fsr31", "UpscalerIndex": fsr_index(version)[upscaler]}
+
+
+def choose_upscaler(ini, upscaler, version):
+    """-> the changed OptiScaler.ini"""
+    if upscaler == "xess" or not is_nightly(version):
+        return set_ini(ini, upscaler_settings(ini, upscaler, version))
+    ini = set_ini(ini, {"Dx12Upscaler": NIGHTLY_FSR, "UpscalerIndex": "auto"})
+    if NIGHTLY_FSR not in {section for section, _, _ in all_values(ini)}:
+        end = "\r\n" if "\r\n" in ini else "\n"
+        ini = f"{ini.rstrip()}{end}{end}[{NIGHTLY_FSR}]{end}UpscalerIndex=auto{end}"
+    return set_value(ini, NIGHTLY_FSR, "UpscalerIndex", fsr_index(version)[upscaler])
 
 
 def plan_live(ini, folder):
@@ -549,10 +611,12 @@ def install(appid, relative, dll, package, version, upscaler, helper=None):
         raise Problem("unknown folder or file name")
     extra = {}
     # FSR files stay when XeSS is chosen later, so both can be used without another installation.
-    if upscaler != "xess" or (info["installed"] and info["installed"]["fsr"] and not info["fsr_problem"] and version in FSR_INDEX):
-        if version not in FSR_INDEX:
+    if upscaler != "xess" or (info["installed"] and info["installed"]["fsr"] and not info["fsr_problem"] and fsr_index(version)):
+        if not fsr_index(version):
             raise Problem(f"FSR 4.1.2 is not known to work with OptiScaler {version}")
         extra = fsr_sources()
+        if is_nightly(version):  # Wine looks for both cabinet files next to the game
+            extra = {f"OptiScaler/custom/{NIGHTLY_FSR}/ffx/{n}" if n in FSR_FILES else n: path for n, path in extra.items()}
     folder = os.path.realpath(f"{info['dir']}/{relative}")
     if os.path.commonpath([folder, info["dir"]]) != info["dir"]:
         raise Problem("the folder is outside the game")
@@ -564,6 +628,10 @@ def install(appid, relative, dll, package, version, upscaler, helper=None):
                 sources[f"{dll}.dll" if rel == "OptiScaler.dll" else rel] = f"{package}/{rel}"
     if f"{dll}.dll" not in sources or "OptiScaler.ini" not in sources:
         raise Problem("the OptiScaler package is incomplete")
+    with open(f"{package}/OptiScaler.ini", encoding="utf-8", errors="surrogateescape", newline="") as f:
+        fresh_ini = f.read()
+    if is_nightly(version):
+        check_nightly(sources, fresh_ini)
     sources.update(extra)
 
     kept_ini, old, patch, patch_file = None, [], None, None
@@ -573,6 +641,8 @@ def install(appid, relative, dll, package, version, upscaler, helper=None):
             with open(f"{before}/OptiScaler.ini", encoding="utf-8", errors="surrogateescape", newline="") as f:
                 kept_ini = f.read()
         record = read_record(before)
+        if kept_ini and record["version"] != version and (is_nightly(version) or is_nightly(record["version"])):
+            kept_ini = take_along(fresh_ini, kept_ini, is_nightly(version) and is_nightly(record["version"]))
         patch, entry = record.get("patcher"), patcher_entry(record)
         if patch and entry and os.path.isfile(f"{before}/{entry['path']}") and sha(f"{before}/{entry['path']}") == entry["sha256"]:
             with open(f"{before}/{entry['path']}", "rb") as f:
@@ -581,9 +651,8 @@ def install(appid, relative, dll, package, version, upscaler, helper=None):
     if os.path.exists(f"{folder}/{dll}.dll"):
         raise Problem(f"the game already has a {dll}.dll; choose another file name")
 
-    with open(f"{package}/OptiScaler.ini", encoding="utf-8", errors="surrogateescape", newline="") as f:
-        ini = kept_ini or f.read()
-    ini = set_ini(ini, upscaler_settings(ini, upscaler, version))
+    ini = kept_ini or fresh_ini
+    ini = choose_upscaler(ini, upscaler, version)
     record = {"version": version, "dll": dll, "upscaler": upscaler, "files": []}
     if helper and version == LIVE_VERSION:
         record["live"], ini = plan_live(ini, folder)
@@ -670,17 +739,17 @@ def switch(appid, upscaler, running):
     now, folder = info["installed"], os.path.dirname(path)
     if upscaler not in UPSCALER_CHOICES:
         raise Problem("unknown upscaler")
-    if upscaler != "xess" and (not now["fsr"] or now["version"] not in FSR_INDEX):
+    if upscaler != "xess" and (not now["fsr"] or not fsr_index(now["version"])):
         raise Problem("the FSR files are not in this game yet")
     values = None
     if running:
-        words = "upscaler=xess" if upscaler == "xess" else f"upscaler=fsr31 index={FSR_INDEX[now['version']][upscaler]}"
+        words = "upscaler=xess" if upscaler == "xess" else f"upscaler=fsr31 index={fsr_index(now['version'])[upscaler]}"
         answer = tell_game(folder, words)
         if answer["problem"]:
             raise Problem(answer["problem"])
         values = answer["values"]
     text = read_ini(path)
-    text = set_ini(text, upscaler_settings(text, upscaler, now["version"]))
+    text = choose_upscaler(text, upscaler, now["version"])
     write_ini(path, text)
     record = read_record(folder)
     record["upscaler"] = upscaler

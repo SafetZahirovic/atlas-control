@@ -71,6 +71,7 @@ Download mode, before the screen goes dark and when you press the power button a
 
 - Adds [OptiScaler](https://github.com/optiscaler/OptiScaler) to single games, and removes it again
 - Also for Windows games you added to Steam yourself, if Steam starts the game's own .exe file (not through Heroic, Lutris or another launcher)
+- Nightly builds of OptiScaler 10 for testers, chosen per game. Off by default, as they are not finished
 - Adds [OptiPatcher](https://github.com/optiscaler/OptiPatcher) to games it knows, so they offer DLSS and frame generation without pretending to have an NVIDIA GPU
 - Shows which upscalers a game has, tells you when it already supports XeSS, and refuses games where it finds anti-cheat software
 - **XeSS badge** on covers in the library, on a game's page and in Steam's search (also for games in the store), for games known to support XeSS, installed or not. You can turn it off

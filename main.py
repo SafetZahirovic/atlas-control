@@ -1010,8 +1010,8 @@ class Plugin:
         """For the badges on the covers in the library."""
         return self.games.known() if self.supported and self.settings["badge"] else []
 
-    async def opti_install(self, appid, folder, dll, upscaler):
-        return await self._opti_change(self.opti.install, appid, folder, dll, upscaler)
+    async def opti_install(self, appid, folder, dll, upscaler, nightly=False):
+        return await self._opti_change(self.opti.install, appid, folder, dll, upscaler, nightly is True)
 
     async def opti_remove(self, appid):
         return await self._opti_change(self.opti.tool, "remove", int(appid))

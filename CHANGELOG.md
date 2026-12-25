@@ -2,6 +2,11 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.40.0
+
+- New in OptiScaler, under Setup: **Version**. For each game you can choose the **nightly** builds of OptiScaler 10 instead of the normal 0.9.5. They are not finished and can crash, so this is off by default. "Update or repair" gets the newest one, and you can go back at any time. Every download is compared with GitHub's checksum, and a nightly the plugin doesn't know is refused before anything in the game changes. XeSS, FSR 4.1.2 and FSR 4.1.2 Lite can all be chosen, and FSR uses the same files for the XMX cores as with the normal version. OptiPatcher and changing settings while you play still need the normal version. So far tried with one game, on Bazzite: it started and loaded FSR for the XMX cores. Testers are welcome, especially on SteamOS. Asked for by Silverplayerx.
+- **FSR 4.1.2 and FSR 4.1.2 Lite used the wrong model.** The plugin chose the "Skip" variant of both, a faster one that skips part of the work. Now it chooses the full FSR 4.1.2 and Lite. For games that already have it, press "Update or repair" once, or choose the upscaler again. OptiScaler's menu then shows "4.1.2X" or "4.1.2X Lite", without "Skip".
+
 ## 0.39.0
 
 - New in Controls: turn the **built-in controller** off, for example to play with another one on a TV. Steam and games then see it as unplugged, so your other controller can be the first one. It comes back by itself when the other controller disconnects, when you restart, and when the plugin stops. Without another controller only the touch screen works, so it comes back after 15 seconds unless you choose *Keep it off*. It needs InputPlumber, which Bazzite has. New and not yet tried on a real device, so save your game first and tell us how it went.

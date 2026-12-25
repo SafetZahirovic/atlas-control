@@ -99,12 +99,12 @@ interface Reply<T> { ok: boolean; error: string | null; result: T | null }
 interface Game { appid: number; name: string; shortcut?: boolean }
 interface GameInfo extends Game {
   folders: string[]; upscalers: string[]; anticheat: boolean; dll: string; dlls: string[];
-  installed: { folder: string; version: string; dll: string; upscaler: string; live: string | null; fsr: boolean } | null;
+  installed: { folder: string; version: string; dll: string; upscaler: string; live: string | null; fsr: boolean; nightly?: boolean } | null;
   clawdeck: boolean; has_xess: boolean; fsr_problem: string | null;
 }
 const optiGames = callable<[], Reply<Game[]>>("opti_games");
 const optiInspect = callable<[number], Reply<GameInfo>>("opti_inspect");
-const optiInstall = callable<[number, string, string, string], Reply<{ new: string[]; old: string[]; fg: number }>>("opti_install");
+const optiInstall = callable<[number, string, string, string, boolean], Reply<{ new: string[]; old: string[]; fg: number }>>("opti_install");
 const optiRemove = callable<[number], Reply<{ old: string[]; fg: number }>>("opti_remove");
 interface Settings {
   appid: number; name: string; upscaler: string; sharpness: number; ratio: number; fps: boolean;
@@ -761,10 +761,10 @@ function useLive(appid: number | null) {
 }
 
 const inUse = (v: NonNullable<Live["now"]>) =>
-  v.upscaler === "xess" ? UPSCALER_NAMES.xess : v.upscaler === "fsr31" && v.index === 7 ? UPSCALER_NAMES.fsr
-    : v.upscaler === "fsr31" && v.index === 10 ? UPSCALER_NAMES["fsr-lite"] : v.upscaler;
+  v.upscaler === "xess" ? UPSCALER_NAMES.xess : v.upscaler === "fsr31" && FSR_MODELS[v.index] ? FSR_MODELS[v.index]
+    : v.upscaler;
 
-function LiveControls({ appid, live, helper }: { appid: number; live: Live; helper: boolean }) {
+function LiveControls({ appid, live, helper, nightly }: { appid: number; live: Live; helper: boolean; nightly: boolean }) {
   const [keys, setKeys] = useState<Settings["keys"] | null>(null);
   useEffect(() => {
     let active = true;
@@ -779,7 +779,7 @@ function LiveControls({ appid, live, helper }: { appid: number; live: Live; help
   return (
     <PanelSection title="While you play">
       <PanelSectionRow>
-        <Field label="Live changes" description={!helper ? 'To change settings while you play, close the game and press "Update or repair" once.'
+        <Field label="Live changes" description={nightly ? "Not available with a nightly. Use OptiScaler's own menu while you play." : !helper ? 'To change settings while you play, close the game and press "Update or repair" once.'
           : live.error ? `Changes are used at the next start: ${live.error}` : undefined}>
           {!helper ? "Not installed" : live.now ? "On" : live.error ? "Off" : "Connecting"}
         </Field>
@@ -802,7 +802,7 @@ const RATIOS = [
 const unsaved = new Map<number, { value: Settings; timer: number; fg: boolean }>();
 let writes = 0;
 
-function SavedSettings({ appid, live, ask }: { appid: number; live: Live["now"]; ask: (c: Record<string, number>) => Promise<string | null> }) {
+function SavedSettings({ appid, live, ask, nightly }: { nightly: boolean; appid: number; live: Live["now"]; ask: (c: Record<string, number>) => Promise<string | null> }) {
   const [s, setS] = useState<Settings | null>(unsaved.get(appid)?.value ?? null);
   const [patching, setPatching] = useState<boolean | null>(null);
   const active = useRef(true);
@@ -913,7 +913,7 @@ function SavedSettings({ appid, live, ask }: { appid: number; live: Live["now"];
     <PanelSection title="Compatibility">
         {!s.patcher.can && !s.patcher.on ? (
           <PanelSectionRow>
-            <Field label="OptiPatcher" description={s.patcher.known ? 'Not available with this OptiScaler setup. Try "Update or repair" above.'
+            <Field label="OptiPatcher" description={s.patcher.known && nightly ? "Not available with a nightly" : s.patcher.known ? 'Not available with this OptiScaler setup. Try "Update or repair" above.'
               : "Not available: OptiPatcher doesn't know this game"} />
           </PanelSectionRow>
         ) : (
@@ -937,6 +937,8 @@ function SavedSettings({ appid, live, ask }: { appid: number; live: Live["now"];
 let lastGame: number | null = null; // reopen the tab on the same game
 
 const UPSCALER_NAMES: Record<string, string> = { xess: "XeSS", fsr: "FSR 4.1.2", "fsr-lite": "FSR 4.1.2 Lite" };
+// Positions in OptiScaler's list, as in FSR_INDEX of optiscaler_tool.py. The Skip variants can only be chosen in its own menu.
+const FSR_MODELS: Record<number, string> = { 6: "FSR 4.1.2", 7: "FSR 4.1.2 Skip", 8: "FSR 4.1.2 QSkip", 9: "FSR 4.1.2 Lite", 10: "FSR 4.1.2 Lite Skip" };
 
 function OtherGames() {
   const [games, setGames] = useState<Game[]>([]);
@@ -944,6 +946,7 @@ function OtherGames() {
   const [folder, setFolder] = useState("");
   const [dll, setDll] = useState("dxgi");
   const [upscaler, setUpscaler] = useState("xess");
+  const [nightly, setNightly] = useState(false);
   const [step, setStep] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [chosen, setChosen] = useState<number | null>(lastGame);
@@ -984,6 +987,7 @@ function OtherGames() {
     setFolder(r.result.installed?.folder ?? r.result.folders[0] ?? "");
     setDll(r.result.dll);
     setUpscaler(r.result.installed?.upscaler ?? "xess");
+    setNightly(!!r.result.installed?.nightly);
   };
   const work = async (job: () => Promise<string | null>) => {
     if (Router.MainRunningApp) { setError("Not applied. Close your game, then try again."); return; }
@@ -996,8 +1000,8 @@ function OtherGames() {
     if (info) await load(info.appid);
     if (problem) setError(problem);
   };
-  const install = (g: GameInfo, use = { folder, dll, upscaler }) => work(async () => {
-    const r = await optiInstall(g.appid, use.folder, use.dll, use.upscaler);
+  const install = (g: GameInfo, use = { folder, dll, upscaler, nightly }) => work(async () => {
+    const r = await optiInstall(g.appid, use.folder, use.dll, use.upscaler, use.nightly);
     if (!r.ok || !r.result) return r.error;
     const { new: after, old: before, fg } = r.result;
     const change = (o: string, from: string[]) => { const next = switchOverrides(o, from, after); return fg >= 3 ? multiplier(next, fg) : next; };
@@ -1020,12 +1024,12 @@ function OtherGames() {
       setError(r.error);
     }
   };
-  const pick = (part: Partial<{ folder: string; dll: string; upscaler: string }>) => {
-    const next = { folder, dll, upscaler, ...part };
-    setFolder(next.folder); setDll(next.dll); setUpscaler(next.upscaler); setError(null);
+  const pick = (part: Partial<{ folder: string; dll: string; upscaler: string; nightly: boolean }>) => {
+    const next = { folder, dll, upscaler, nightly, ...part };
+    setFolder(next.folder); setDll(next.dll); setUpscaler(next.upscaler); setNightly(next.nightly); setError(null);
     const old = info?.installed;
     if (!info || !old || (next.upscaler !== "xess" && info.fsr_problem)) return;
-    if (next.folder === old.folder && next.dll === old.dll) {
+    if (next.folder === old.folder && next.dll === old.dll && next.nightly === !!old.nightly) {
       if (next.upscaler === old.upscaler) return;
       const playing = Number(Router.MainRunningApp?.appid ?? 0) === info.appid;
       if (playing && live.now && next.upscaler !== "xess" && !old.fsr) {
@@ -1040,6 +1044,11 @@ function OtherGames() {
     }
     install(info, next);
   };
+  const chooseVersion = (next: boolean) => {
+    if (!next) { pick({ nightly: false }); return; }
+    showModal(<ConfirmModal strTitle="Use a nightly of OptiScaler?" strOKButtonText="Use the nightly" onOK={() => pick({ nightly: true })}
+      strDescription={'This is version 10, which is not finished and changes almost every day. The game can crash or look wrong. Your settings from this panel are kept, but others from OptiScaler\'s own menu start fresh. OptiPatcher and changes while you play only work with the normal version. "Update or repair" gets the newest nightly. You can go back here at any time.'} />);
+  };
   const remove = (g: GameInfo) => work(async () => {
     const r = await optiRemove(g.appid);
     if (!r.ok || !r.result) return r.error;
@@ -1050,7 +1059,7 @@ function OtherGames() {
   const usable = info && !info.anticheat && !info.clawdeck && info.folders.length > 0;
 
   const now = info?.installed;
-  const changed = !!now && (now.upscaler !== upscaler || now.folder !== folder || now.dll !== dll);
+  const changed = !!now && (now.upscaler !== upscaler || now.folder !== folder || now.dll !== dll || !!now.nightly !== nightly);
   return (
     <>
     <PanelSection title="OptiScaler">
@@ -1084,12 +1093,16 @@ function OtherGames() {
       {error && <PanelSectionRow><Field label="Error" description={error} /></PanelSectionRow>}
     </PanelSection>
     {info?.installed && !step && <>
-      {running === info.appid && <LiveControls appid={info.appid} live={live} helper={!!info.installed.live} />}
-      <SavedSettings key={`${info.appid}-${info.installed.version}`} appid={info.appid} live={live.now} ask={ask} />
+      {running === info.appid && <LiveControls appid={info.appid} live={live} helper={!!info.installed.live} nightly={!!info.installed.nightly} />}
+      <SavedSettings key={`${info.appid}-${info.installed.version}`} appid={info.appid} live={live.now} ask={ask} nightly={!!info.installed.nightly} />
       <PanelSection><PanelSectionRow><Field description={live.now ? "Changes are saved and apply right away, unless it says that a restart is needed." : "Changes are saved right away and used the next time the game starts."} /></PanelSectionRow></PanelSection>
     </>}
     {info && usable && (
       <PanelSection title="Setup">
+        <PanelSectionRow>
+          <Choice label="Version" selectedOption={nightly} disabled={!!step} description={nightly ? "Not finished, can crash. For testers" : undefined}
+            rgOptions={[{ data: false, label: "Normal (0.9.5)" }, { data: true, label: "Nightly (10, untested)" }]} onChange={(o) => chooseVersion(o.data)} />
+        </PanelSectionRow>
         {info.folders.length > 1 && (
           <PanelSectionRow>
             <Choice label="Folder" selectedOption={folder} disabled={!!step} rgOptions={info.folders.map((f) => ({ data: f, label: f === "." ? "Main folder" : f }))}
