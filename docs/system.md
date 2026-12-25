@@ -11,13 +11,13 @@ The XeSS XMX driver is also in this tab. It is explained under [OptiScaler and X
 
 ## Updates
 
-<img src="../images/docs/updates.jpg" width="280" alt="Version, check for updates and update automatically">
+<img src="../images/docs/updates.jpg" width="280" align="top" alt="Version, check for updates and update automatically">
 
 The plugin looks for a new version on GitHub once a day, and one press installs it. **Update automatically**, off by default, does it by itself when no game is open and the menu is closed. The old version comes back if a new one does not start.
 
 ## Sleep
 
-<img src="../images/docs/sleep.jpg" width="280" alt="Wake with a controller, clock, hibernation and last sleep">
+<img src="../images/docs/sleep.jpg" width="280" align="top" alt="Wake with a controller, clock, hibernation and last sleep">
 
 - **Wake with Bluetooth controller**, off by default: turn on a paired controller to wake the Atlas. Bluetooth controllers are then turned off when it goes to sleep, or they would wake it right away. Tried with an Xbox controller. Not for controllers with a cable or a USB receiver.
 - **Correct the clock after sleep:** the clock can be an hour ahead after sleep, and that makes the sound crackle. This sets it right as soon as there is internet. An online game that is still open could disconnect.
@@ -37,6 +37,6 @@ Off by default, Bazzite only. After 30 minutes to 8 hours asleep, the Atlas save
 
 ## Feedback
 
-<img src="../images/docs/feedback.jpg" width="280" alt="Send feedback">
+<img src="../images/docs/feedback.jpg" width="280" align="top" alt="Send feedback">
 
 Report a problem or share an idea. See [Help](help.md#report-a-problem) for what is sent.

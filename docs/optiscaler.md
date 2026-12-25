@@ -20,7 +20,7 @@
 
 ## Add it to a game
 
-<img src="../images/docs/optiscaler.jpg" width="280" alt="OptiScaler added to a game">
+<img src="../images/docs/optiscaler.jpg" width="280" align="top" alt="OptiScaler added to a game">
 
 1. For the best XeSS, install the [XeSS XMX driver](#xess-xmx-driver) first.
 2. Close the game.
@@ -48,7 +48,7 @@ OptiScaler's own menu calls these models **4.1.2X** and **4.1.2X Lite**. Before 
 
 ## Frame generation
 
-<img src="../images/docs/frame-generation.jpg" width="280" alt="Multiplier and source">
+<img src="../images/docs/frame-generation.jpg" width="280" align="top" alt="Multiplier and source">
 
 - **Multiplier:** 2x, 3x or 4x. 3x and 4x need the XeSS XMX driver.
 - **Source:** the game's own DLSS or FSR frame generation, which you also turn on in the game's settings. **OptiScaler's own** is for games without frame generation, but text and menus can flicker.
@@ -57,7 +57,7 @@ Restart the game after you turn it on. If you use a frame rate limit, set it bef
 
 ## Image
 
-<img src="../images/docs/image.jpg" width="280" alt="Render resolution, sharpness and FPS">
+<img src="../images/docs/image.jpg" width="280" align="top" alt="Render resolution, sharpness and FPS">
 
 - **Render resolution:** the game's own setting, or from Native (best image) to Ultra Performance (fastest).
 - **Own sharpness:** your own value instead of the game's.
@@ -65,7 +65,7 @@ Restart the game after you turn it on. If you use a frame rate limit, set it bef
 
 ## Change settings while you play
 
-<img src="../images/docs/while-you-play.jpg" width="280" alt="Buttons to use while a game runs">
+<img src="../images/docs/while-you-play.jpg" width="280" align="top" alt="Buttons to use while a game runs">
 
 With the normal version many settings apply right away, and the panel says when a game needs a restart. **Open OptiScaler's menu** is for everything that is not in the panel.
 
@@ -78,7 +78,7 @@ Look under **Compatibility**, and try them in this order:
 
 ## If the game doesn't start
 
-<img src="../images/docs/setup.jpg" width="280" alt="Version, folder and file name">
+<img src="../images/docs/setup.jpg" width="280" align="top" alt="Version, folder and file name">
 
 1. Under **Setup**, try another file name in **Load as**.
 2. If the game has more than one **Folder**, try another one.
@@ -96,7 +96,7 @@ Under **Setup**, **Version** you can choose the nightly builds of OptiScaler 10 
 
 <img src="../images/docs/xess-badge.jpg" width="640" alt="The XeSS badge on a game's page in Steam">
 
-<img src="../images/docs/library.jpg" width="280" alt="The switches for the badge and the collection">
+<img src="../images/docs/library.jpg" width="280" align="top" alt="The switches for the badge and the collection">
 
 The **XeSS badge** is on covers in your library, on a game's page and in Steam's search, for games known to support XeSS.
 

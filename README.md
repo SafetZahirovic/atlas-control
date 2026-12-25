@@ -51,7 +51,7 @@ After that, the plugin can [update itself](docs/system.md#updates).
 
 ### Power
 
-<img src="images/docs/power-mode.jpg" width="250" alt="Power mode, fans and CPU boost"> <img src="images/docs/fan-curve.jpg" width="250" alt="Your own fan curve"> <img src="images/docs/main-menu.jpg" width="250" alt="Ultra quiet and freeze in the main menu">
+<img src="images/docs/power-mode.jpg" width="250" align="top" alt="Power mode, fans and CPU boost"> <img src="images/docs/fan-curve.jpg" width="250" align="top" alt="Your own fan curve"> <img src="images/docs/main-menu.jpg" width="250" align="top" alt="Ultra quiet and freeze in the main menu">
 
 - Power modes from 12 W to 40 W, and a custom one with your own limits
 - Fans: automatic, quiet, balance, or your own curve (experimental)
@@ -65,7 +65,7 @@ After that, the plugin can [update itself](docs/system.md#updates).
 
 ### Screen
 
-<img src="images/docs/docked-short.jpg" width="250" alt="Docked"> <img src="images/docs/picture.jpg" width="250" alt="Picture"> <img src="images/docs/refresh-rate.jpg" width="250" alt="Refresh rate and VRR">
+<img src="images/docs/docked-short.jpg" width="250" align="top" alt="Docked"> <img src="images/docs/picture.jpg" width="250" align="top" alt="Picture"> <img src="images/docs/refresh-rate.jpg" width="250" align="top" alt="Refresh rate and VRR">
 
 - Games that follow the resolution of your TV or monitor, without a restart
 - Another power mode while docked
@@ -77,7 +77,7 @@ After that, the plugin can [update itself](docs/system.md#updates).
 
 ### Lights
 
-<img src="images/docs/light-effects.jpg" width="250" alt="Light effects">
+<img src="images/docs/light-effects.jpg" width="250" align="top" alt="Light effects">
 
 - Ten effects, own colours and brightness for the joystick rings and the logo on the back
 - **Ambilight:** the rings follow the colours on the screen
@@ -86,7 +86,7 @@ After that, the plugin can [update itself](docs/system.md#updates).
 
 ### Controls
 
-<img src="images/docs/controller.jpg" width="250" alt="Built-in controller"> <img src="images/docs/buttons.jpg" width="250" alt="Buttons"> <img src="images/docs/vibration.jpg" width="250" alt="Vibration">
+<img src="images/docs/controller.jpg" width="250" align="top" alt="Built-in controller"> <img src="images/docs/buttons.jpg" width="250" align="top" alt="Buttons"> <img src="images/docs/vibration.jpg" width="250" align="top" alt="Vibration">
 
 - Change what almost every button does, with separate actions for tap and hold
 - Vibration strength, with an extra soft mode
@@ -98,7 +98,7 @@ After that, the plugin can [update itself](docs/system.md#updates).
 
 <img src="images/docs/xess-badge.jpg" width="640" alt="The XeSS badge on a game's page in Steam">
 
-<img src="images/docs/optiscaler.jpg" width="250" alt="OptiScaler added to a game"> <img src="images/docs/frame-generation.jpg" width="250" alt="Frame generation"> <img src="images/docs/library.jpg" width="250" alt="XeSS badge and collection">
+<img src="images/docs/optiscaler.jpg" width="250" align="top" alt="OptiScaler added to a game"> <img src="images/docs/frame-generation.jpg" width="250" align="top" alt="Frame generation"> <img src="images/docs/library.jpg" width="250" align="top" alt="XeSS badge and collection">
 
 - Add OptiScaler to a game with a few presses, also to Windows games you added to Steam yourself
 - XeSS, FSR 4.1.2 or FSR 4.1.2 Lite, and 2x, 3x or 4x frame generation
@@ -109,7 +109,7 @@ After that, the plugin can [update itself](docs/system.md#updates).
 
 ### System
 
-<img src="images/docs/updates.jpg" width="250" alt="Updates"> <img src="images/docs/sleep.jpg" width="250" alt="Sleep">
+<img src="images/docs/updates.jpg" width="250" align="top" alt="Updates"> <img src="images/docs/sleep.jpg" width="250" align="top" alt="Sleep">
 
 - Updates from inside the plugin
 - Wake the Atlas with a Bluetooth controller

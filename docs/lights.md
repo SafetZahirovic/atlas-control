@@ -2,7 +2,7 @@
 
 # Lights
 
-<img src="../images/docs/light-effects.jpg" width="280" alt="The list of light effects">
+<img src="../images/docs/light-effects.jpg" width="280" align="top" alt="The list of light effects">
 
 Turn on **Custom lighting** to choose an effect, colours and brightness. Turn it off to get the original joystick lighting back.
 

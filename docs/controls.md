@@ -8,7 +8,7 @@
 
 ## Turn off the built-in controller
 
-<img src="../images/docs/controller.jpg" width="280" alt="The switch for the built-in controller">
+<img src="../images/docs/controller.jpg" width="280" align="top" alt="The switch for the built-in controller">
 
 For playing with another controller, for example on a TV. Steam and games see the built-in one as unplugged. The touch screen, volume and power buttons keep working.
 
@@ -22,7 +22,7 @@ This is new and has not been tried on a real device yet, so save your game first
 
 ## Change buttons
 
-<img src="../images/docs/buttons.jpg" width="280" alt="A changed button and the list of changes">
+<img src="../images/docs/buttons.jpg" width="280" align="top" alt="A changed button and the list of changes">
 
 1. Choose a **Button**.
 2. Choose what it **works as**.
@@ -39,7 +39,7 @@ This needs InputPlumber, which Bazzite has.
 
 ## Vibration
 
-<img src="../images/docs/vibration.jpg" width="280" alt="Vibration strength, softer mode and tests">
+<img src="../images/docs/vibration.jpg" width="280" align="top" alt="Vibration strength, softer mode and tests">
 
 - **Strength** is set in the controller itself. 50 % is the factory setting.
 - **Softer** runs the motors in short bursts, for when the lowest strength is still too much.

@@ -8,7 +8,7 @@
 
 ## Docked
 
-<img src="../images/docs/docked.jpg" width="280" alt="Settings for playing on a TV or monitor">
+<img src="../images/docs/docked.jpg" width="280" align="top" alt="Settings for playing on a TV or monitor">
 
 **Games follow the screen** is off by default. A running game then takes the resolution of your TV or monitor, and goes back when you unplug it. No restart needed.
 
@@ -38,7 +38,7 @@ The picture above shows the last choice. That is not the default.
 
 ## Picture
 
-<img src="../images/docs/picture.jpg" width="280" alt="Picture presets">
+<img src="../images/docs/picture.jpg" width="280" align="top" alt="Picture presets">
 
 Brightness, contrast, vibrancy and warmth for the whole screen. Choose **Standard**, **Vivid**, **Dark games**, **Evening** or **Your own**.
 
@@ -48,7 +48,7 @@ Brightness, contrast, vibrancy and warmth for the whole screen. Choose **Standar
 
 ## Refresh rate and VRR
 
-<img src="../images/docs/refresh-rate.jpg" width="280" alt="The four VRR switches and the range in use">
+<img src="../images/docs/refresh-rate.jpg" width="280" align="top" alt="The four VRR switches and the range in use">
 
 - **VRR** is the same switch as Steam's, but it also works on a screen without VRR.
 - **Off on screens without VRR** turns VRR off on such a TV or monitor, so the frame rate slider fits, and on again afterwards. On by default.

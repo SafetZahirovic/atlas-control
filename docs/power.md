@@ -13,7 +13,7 @@
 
 ## Own settings for a game
 
-<img src="../images/docs/own-settings.jpg" width="280" alt="The switch for own settings, with a game running">
+<img src="../images/docs/own-settings.jpg" width="280" align="top" alt="The switch for own settings, with a game running">
 
 1. Start the game and open the panel.
 2. Turn on **Own settings for ...** at the top. It is there on every tab.
@@ -27,7 +27,7 @@ What you change now only counts for this game. Everything else follows your norm
 
 ## Power modes
 
-<img src="../images/docs/power-mode.jpg" width="280" alt="Power mode, fans, Keep this mode and CPU boost"> <img src="../images/docs/custom-mode.jpg" width="280" alt="Custom mode with P1, P2 and processor speed">
+<img src="../images/docs/power-mode.jpg" width="280" align="top" alt="Power mode, fans, Keep this mode and CPU boost"> <img src="../images/docs/custom-mode.jpg" width="280" align="top" alt="Custom mode with P1, P2 and processor speed">
 
 | Mode | Power limit |
 |---|---|
@@ -44,7 +44,7 @@ What you change now only counts for this game. Everything else follows your norm
 
 ## Fans
 
-<img src="../images/docs/fan-curve.jpg" width="280" alt="Your own fan curve with four temperatures">
+<img src="../images/docs/fan-curve.jpg" width="280" align="top" alt="Your own fan curve with four temperatures">
 
 | Choice | What it does |
 |---|---|
@@ -71,7 +71,7 @@ It protects the device by itself:
 
 ## In the main menu
 
-<img src="../images/docs/main-menu.jpg" width="280" alt="Ultra quiet and Freeze the game">
+<img src="../images/docs/main-menu.jpg" width="280" align="top" alt="Ultra quiet and Freeze the game">
 
 Both are off by default, and both stop as soon as you return to the game.
 
@@ -80,13 +80,13 @@ Both are off by default, and both stop as soon as you return to the game.
 
 ## Battery charge limit
 
-<img src="../images/docs/battery.jpg" width="280" alt="Stop charging at 95 %">
+<img src="../images/docs/battery.jpg" width="280" align="top" alt="Stop charging at 95 %">
 
 Stops charging at 60 to 95 %, or not at all. Charging starts again 5 % below your limit.
 
 ## Download with screen off
 
-<img src="../images/docs/downloads.jpg" width="280" alt="The switch for downloads with the screen off">
+<img src="../images/docs/downloads.jpg" width="280" align="top" alt="The switch for downloads with the screen off">
 
 While Steam downloads, the power button turns the screen off instead of putting the Atlas to sleep. It then:
 
@@ -102,7 +102,7 @@ Press the power button again to see the progress. Press any other button four ti
 
 ## Status and watts in the overlay
 
-<img src="../images/docs/status.jpg" width="280" alt="Fan speeds, temperature, power and graphics">
+<img src="../images/docs/status.jpg" width="280" align="top" alt="Fan speeds, temperature, power and graphics">
 
 Open **Status** to see the fans, temperature, power use, power limits, and the load and clock of the graphics. **Held back by** says what is slowing the graphics down.
 
