@@ -1968,7 +1968,7 @@ class Plugin:
         return {"ok": True, "error": None}
 
     async def set_curve(self, points):
-        """Fan speed in percent at 50, 65, 80 and 90 degrees."""
+        """Fan speed in percent at each of curve.TEMPS."""
         try:
             self.settings["curve"] = curve.clean(points)
         except (ValueError, TypeError) as e:

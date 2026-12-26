@@ -20,16 +20,18 @@ READY = f"{HERE}/steamos"
 RUN = "/run/aw/fan"  # only root can write here, and it is empty after a restart
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 
-TEMPS = (50, 65, 80, 90)
-LEAST = (20, 20, 30, 80)  # percent. Above 90 it goes on to full speed at 95, whatever was chosen
-DEFAULT = [35, 50, 75, 100]
-FULL, HOT = 95, 90
+TEMPS = (10, 20, 30, 40, 50, 60, 70, 80, 90)
+LEAST = (20, 20, 20, 20, 20, 20, 25, 30, 80)  # percent. Above 90 it goes on to full speed at 95, whatever was chosen
+DEFAULT = [30, 30, 30, 30, 35, 45, 60, 75, 100]
+OLD_TEMPS = {4: (50, 65, 80, 90), 7: (40, 50, 60, 70, 80, 85, 90)}  # until 0.41, and a test version of 0.42
+FULL, HOT, COOL = 95, 90, 55
 FEED = 3  # seconds; the driver lets go after 10 without a new speed
 SETTLED = 60  # seconds without trouble until a start counts as good
 RETRY, TRIES = 30, 3
 STUCK = 400  # RPM
-ALONE = (50, 75, 100, 100)  # percent, the least while only one of the fans turns
+ALONE = (50, 50, 50, 50, 50, 70, 85, 100, 100)  # percent, the least while only one of the fans turns
 TURNING = 12  # readings in a row, one minute, until a fan that stood still counts as well again
+RPM = 56  # for each percent, measured at 40, 60 and 80 %
 
 
 def read(path):
@@ -42,8 +44,10 @@ def read(path):
 
 def clean(points):
     """-> the speeds at TEMPS: whole percent, never below the least, never falling"""
+    if isinstance(points, (list, tuple)) and len(points) in OLD_TEMPS:
+        points = [round(speed([int(p) for p in points], t, OLD_TEMPS[len(points)])) for t in TEMPS]
     if not isinstance(points, (list, tuple)) or len(points) != len(TEMPS):
-        raise ValueError("a curve has four points")
+        raise ValueError(f"a curve has {len(TEMPS)} points")
     out, before = [], 0
     for value, least in zip(points, LEAST):
         before = min(100, max(int(value), least, before))
@@ -51,8 +55,8 @@ def clean(points):
     return out
 
 
-def speed(points, temp):
-    line = list(zip(TEMPS, points)) + [(FULL, 100)]
+def speed(points, temp, temps=TEMPS):
+    line = list(zip(temps, points)) + [(FULL, 100)]
     if temp <= line[0][0]:
         return line[0][1]
     for (t0, p0), (t1, p1) in zip(line, line[1:]):
@@ -65,22 +69,25 @@ class Smooth:
     """Follows heat within seconds, hardly notices short peaks, and slows down gently.
 
     From HOT on it stops being gentle after three readings in a row, and from FULL on at once.
+    Once the processor stays below COOL, it slows down sooner: loud fans on a cool device only annoy.
     """
 
     def __init__(self):
         self.temp = self.percent = None
-        self.hot, self.brief = 0, False
+        self.hot, self.cool, self.brief, self.slowing = 0, 0, False, False
 
     def next(self, points, temp, seconds):
         seconds = min(max(seconds, 0), 5)
         self.hot = self.hot + 1 if temp >= HOT else 0
+        self.cool = self.cool + 1 if temp <= COOL else 0
+        cooled = self.cool >= 3
         lasting = self.hot >= 3
         if self.temp is None:
             self.temp = temp
         elif lasting:
             self.temp = max(self.temp, temp)
         else:
-            self.temp += (temp - self.temp) * min(1, seconds / (4 if temp > self.temp else 12))
+            self.temp += (temp - self.temp) * min(1, seconds / (4 if temp > self.temp else 6 if cooled else 12))
         wanted = speed(points, self.temp)
         if (lasting or temp >= FULL) and speed(points, temp) >= (self.percent or 0):
             self.brief = not lasting and (self.brief or self.percent != 100)
@@ -91,11 +98,12 @@ class Smooth:
             self.percent = min(wanted, self.percent + 10 * seconds)
         elif wanted < self.percent - 3:
             # After one short peak there is no heat to carry away, so it need not be loud for long.
-            self.percent = max(wanted, self.percent - (10 if self.brief else 2) * seconds)
+            self.percent = max(wanted, self.percent - (10 if self.brief else 5 if cooled else 2) * seconds)
         else:
             self.brief = False
         if lasting:
             self.brief = False
+        self.slowing = self.percent > speed(points, temp) + 5
         return round(self.percent)
 
 
@@ -294,7 +302,7 @@ class Curve:
                 return
             self.folder = await asyncio.to_thread(self._load)
             self.smooth, self.began, self.last, self.sent, self.slow, self.blind = Smooth(), now, now, (None, 0), [0, 0], 0
-            self.well = 0
+            self.well = self.fast = 0
             self.look = now + 10
             self.log("the fan driver is loaded")
         temp = self.temp()
@@ -311,7 +319,7 @@ class Curve:
         if percent != self.sent[0] or now - self.sent[1] >= FEED:
             await asyncio.to_thread(steer, self.folder, percent)
             self.sent = percent, now
-        self.now = {"temp": temp, "percent": percent}
+        self.now = {"temp": temp, "percent": percent, "slowing": self.smooth.slowing}
         if now >= self.look:
             self.look = now + 5
             self._watch(await self.rpm())
@@ -319,8 +327,17 @@ class Curve:
             self._unmark()
             self.failed, self.problem = 0, None
 
+    def _compare(self, speeds):
+        """Fans much faster than asked for do not listen to the driver. Only for the report, once each time."""
+        percent = self.now["percent"]
+        wrong = any(s is not None and s > percent * RPM * 1.4 + 400 for s in speeds)
+        self.fast = self.fast + 1 if wrong and not self.now["slowing"] else 0
+        if self.fast == 3:
+            self.log(f"curve: asked for {percent} % at {self.now['temp']} degrees, but the fans turn at {speeds}")
+
     def _watch(self, speeds):
         """One fan that stands still: go on with the other one. Automatic would only slow that one down."""
+        self._compare(speeds)
         self.slow = [n + 1 if s is not None and s < STUCK else 0 for n, s in zip(self.slow, speeds)]
         stopped = [i for i, n in enumerate(self.slow) if n >= 3]
         if stopped and not any(s is not None and s >= STUCK for s in speeds):

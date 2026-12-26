@@ -153,6 +153,8 @@ def build(version, checks, settings, state, log_dir, plugin_dir, user, home="", 
 
     shown = {k: v for k, v in settings.items() if k not in ("boot", "stock", "collections")}
     now = {k: v for k, v in state.items() if k not in settings}
+    if (state.get("curve") or {}).get("now"):
+        now["curve_now"] = state["curve"]["now"]
     parts = [("Versions", lambda: versions(home, decky_version)),
              ("Decky plugins", lambda: plugins(os.path.dirname(plugin_dir))),
              ("Services", services),

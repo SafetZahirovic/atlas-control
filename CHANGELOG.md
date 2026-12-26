@@ -2,6 +2,12 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.42.0
+
+- **Finer fan curve:** *Your own curve* now has nine temperatures instead of four, one for every 10 degrees from 10 to 90 °C, and you set each one in steps of 1 %. A curve you already have is carried over and stays almost the same.
+- **Fans get quiet sooner:** after heat, the fans could stay loud for up to 40 seconds, even when the processor was already cool. Now they slow down more than twice as fast once it stays at 55 °C or below. While that happens, **Now** says "slowing down". The new curve was tried on one Atlas with Bazzite, but not yet after a really hot game, so tell us how it sounds. Reported by enoripl.
+- If the fans turn much faster than your curve asks for, the report from *System check* now says so.
+
 ## 0.41.0
 
 - **Hibernate instead of sleep:** *Hibernate after sleep* in the System tab has a new choice, **Immediately**. The power button and Steam's own sleep then save the memory to the SSD and switch the Atlas off, so it uses no battery. This also happens with the charger connected. With a TV or monitor connected, or a Bazzite update waiting for a restart, it only sleeps, as before. If the memory can't be saved, the Atlas goes to sleep the normal way instead of staying on. Saving takes longer with a big game open, so don't press the power button again until the Atlas is off: Linux can then stop, and it only sleeps. Waking takes about half a minute, with the power button only. Don't start Windows while the Atlas is hibernated. Tried on one Atlas, also with a game open, but new, so save your game first. Only on Bazzite.

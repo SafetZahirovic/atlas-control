@@ -16,7 +16,7 @@ interface Lights {
   enabled: boolean; effect: string; left: string; right: string; logo: string; second: string; brightness: number; logo_brightness: number; speed: number;
 }
 interface Result { ok: boolean; error: string | null; note?: string | null; }
-interface Curve { points: number[]; temps: number[]; least: number[]; start: number[]; missing: string | null; now: { temp: number; percent: number } | null; problem: string | null; still?: number | null }
+interface Curve { points: number[]; temps: number[]; least: number[]; start: number[]; missing: string | null; now: { temp: number; percent: number; slowing?: boolean } | null; problem: string | null; still?: number | null }
 interface ProfileState { game: number | null; on: boolean; own: string[] }
 interface LastSleep { slept: boolean | null; minutes: number | null; deep: number | null; used: number | null; hibernated?: boolean; direct?: boolean; plugged: boolean; blame: string | null }
 interface ClockState { on: boolean; error: string | null; problem: string | null; fixed: number | null; sleep: LastSleep | null }
@@ -1228,7 +1228,7 @@ function Points({ curve }: { curve: Curve }) {
     <>
       {curve.temps.map((t, i) => (
         <PanelSectionRow key={t}>
-          <SliderField label={`${i ? "At" : "Up to"} ${t} °C: ${points[i]} %`} value={points[i]} min={curve.least[i]} max={100} step={5} onChange={(v) => change(i, v)} />
+          <SliderField label={`${i ? "At" : "Up to"} ${t} °C: ${points[i]} %`} value={points[i]} min={curve.least[i]} max={100} step={1} onChange={(v) => change(i, v)} />
         </PanelSectionRow>
       ))}
       <PanelSectionRow>
@@ -1257,7 +1257,7 @@ function Fans({ saved, curve, mode, disabled, refresh }: { saved: string; curve?
   };
   const choices = curve && (!curve.missing || saved === "curve") ? [...FANS, OWN] : FANS;
   const about = value === "auto" ? "Quiet in every mode, except Turbo: that uses Balance, the fastest" : value === "curve" ? "Experimental. The fans follow the temperature the way you choose" : "Used in every mode, whichever you choose";
-  const now = !mode ? "Choose a power mode first" : curve?.now ? `${curve.now.temp} °C, fans at ${curve.now.percent} %` : "Starting";
+  const now = !mode ? "Choose a power mode first" : curve?.now ? `${curve.now.temp} °C, fans at ${curve.now.percent} %${curve.now.slowing ? ", slowing down" : ""}` : "Starting";
   return (
     <Accordion id="fans" label={`Fans: ${choices.find((f) => f.data === value)?.label ?? value}`}>
       <PanelSectionRow>

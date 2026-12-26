@@ -44,19 +44,22 @@ What you change now only counts for this game. Everything else follows your norm
 
 ## Fans
 
-<img src="../images/docs/fan-curve.jpg" width="280" align="top" alt="Your own fan curve with four temperatures">
+<img src="../images/docs/fan-curve.jpg" width="280" align="top" alt="Your own fan curve">
 
 | Choice | What it does |
 |---|---|
 | Automatic | Quiet in every mode except Turbo, which uses Balance |
 | Quiet | Quiet in every mode |
 | Balance | The fastest, in every mode |
-| Your own curve | You choose the speed at 50, 65, 80 and 90 °C. Experimental |
+| Your own curve | You choose the speed for every 10 degrees from 10 to 90 °C, in steps of 1 %. Experimental |
 
 The curve needs a small driver, because Linux has none for the fans of the Atlas 8. The plugin builds it on your device. SteamOS can't build drivers, so ready-made ones for some of its kernels are included. **Secure Boot has to be off.** If the curve can't work on your system, the panel says why.
 
+Between two temperatures the speed changes evenly. The processor is rarely below 30 °C, so the first points matter little. After real heat the fans slow down gently, so for some seconds they can be faster than the temperature you see asks for. **Now** then says "slowing down".
+
 It protects the device by itself:
 
+- The fans never go below 20 %, and the least speed rises from 70 °C on.
 - At 95 °C the fans always run at full speed, whatever you choose.
 - The fans go back to automatic within 10 seconds if the plugin stops, and also before sleep.
 - If one fan stops turning, the other one runs faster and the panel tells you which one stopped. If both stop, the fans go back to automatic. This has not been tried with a fan that really stops.
