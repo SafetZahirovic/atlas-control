@@ -23,7 +23,7 @@ interface ClockState { on: boolean; error: string | null; problem: string | null
 interface State {
   lights_problem?: string | null;
   supported: boolean; mode?: string | null; fans?: (number | null)[]; temp?: number | null;
-  pad?: PadState; limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; curve?: Curve; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; dock?: DockState; dock_vrr?: DockVrrState; hibernate?: HibernateState; cpu_boost?: { choice: string; error: string | null }; gpu_min?: { choice: number; error: string | null }; away?: { quiet: boolean; freeze: boolean; now: boolean; problem: string | null }; badge?: boolean; picture?: PictureState; wake?: { on: boolean; error: string | null }; clock?: ClockState; profile?: ProfileState; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
+  pad?: PadState; limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; curve?: Curve; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; dock?: DockState; dock_vrr?: DockVrrState; hibernate?: HibernateState; cpu_boost?: { choice: string; error: string | null }; gpu_min?: { choice: number; error: string | null }; away?: { quiet: boolean; freeze: boolean; now: boolean; problem: string | null }; badge?: boolean; picture?: PictureState; wake?: { on: boolean; error: string | null }; quiet_sleep?: QuietSleep; clock?: ClockState; profile?: ProfileState; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
 }
 const getState = callable<[], State>("get_state");
 const setMode = callable<[string], Result>("set_mode");
@@ -44,6 +44,13 @@ type Check = { system: string; file: string | null; checks: { name: string; ok: 
 const checkSystem = callable<[], Check>("check_system");
 const setVrr = callable<[boolean], Result>("set_vrr");
 const setWake = callable<[boolean], Result>("set_wake");
+type QuietSleep = Record<"light" | "volume" | "usbc", { on: boolean; missing: string | null; problem: string | null }>;
+const setQuietSleep = callable<[string, boolean], Result>("set_quiet_sleep");
+const QUIET_SLEEP: { name: keyof QuietSleep; label: string; text: string }[] = [
+  { name: "light", label: "Power light off", text: "The light at the power button goes off during sleep, as in Windows." },
+  { name: "volume", label: "Volume buttons don't wake", text: "Only the power button wakes the Atlas." },
+  { name: "usbc", label: "Deeper sleep", text: "Turns off a USB-C driver that keeps disturbing sleep. Charging and monitors worked without it. If a dock or adapter doesn't, turn this off." },
+];
 interface PadState { off: boolean; left: number | null; problem: string | null }
 const setPad = callable<[boolean], Result>("set_pad");
 const keepPadOff = callable<[], Result>("keep_pad_off");
@@ -1430,6 +1437,15 @@ function Content() {
                 description={state.wake.error ? `Not possible now: ${state.wake.error}.` : "Turn on a paired controller to wake the Atlas. Bluetooth controllers are turned off when it goes to sleep, or they would wake it right away."}
                 onChange={async (v) => { fail("Wake with controller", await setWake(v)); await refresh(); }} />
             </PanelSectionRow>
+            {state.quiet_sleep && QUIET_SLEEP.map(({ name, label, text }) => {
+              const { on, missing, problem } = state.quiet_sleep![name];
+              return (
+                <PanelSectionRow key={name}>
+                  <ToggleField label={label} checked={on} disabled={!!missing && !on} description={missing ? `Not in use: ${missing}.` : problem ? `Not working: ${problem}` : text}
+                    onChange={async (v) => { fail(label, await setQuietSleep(name, v)); await refresh(); }} />
+                </PanelSectionRow>
+              );
+            })}
             {state.clock && <>
               <PanelSectionRow>
                 <ToggleField label="Correct the clock after sleep" checked={state.clock.on} disabled={!!state.clock.error}
