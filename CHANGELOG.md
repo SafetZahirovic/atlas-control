@@ -2,6 +2,12 @@
 
 Each version's section is shown as "What's new" on its GitHub release.
 
+## 0.42.1
+
+- **Fixed: fans that are loud although your curve asks for little.** If the fans had been left on manual before the plugin started, for example by another program, the panel showed your curve but the fans never got it. The firmware then added an old speed on top of its own, about 3650 RPM instead of 1100 on the Atlas this was tried on. Now the driver takes the fans over properly, and also puts such leftovers back to automatic. This was the real reason for enoripl's report. The slower cooling down that 0.42.0 blames was not.
+- *Your own curve* now goes down to **15 %** instead of 20 % (from 10 to 60 °C). At 10 % one fan kept speeding up and down, so that is not offered.
+- The ready-made fan drivers for SteamOS are built again with the same fix. They are still not tried on SteamOS.
+
 ## 0.42.0
 
 - **Finer fan curve:** *Your own curve* now has nine temperatures instead of four, one for every 10 degrees from 10 to 90 °C, and you set each one in steps of 1 %. A curve you already have is carried over and stays almost the same.

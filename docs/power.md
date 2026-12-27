@@ -59,7 +59,7 @@ Between two temperatures the speed changes evenly. The processor is rarely below
 
 It protects the device by itself:
 
-- The fans never go below 20 %, and the least speed rises from 70 °C on.
+- The fans never go below 15 %, and the least speed rises from 70 °C on.
 - At 95 °C the fans always run at full speed, whatever you choose.
 - The fans go back to automatic within 10 seconds if the plugin stops, and also before sleep.
 - If one fan stops turning, the other one runs faster and the panel tells you which one stopped. If both stop, the fans go back to automatic. This has not been tried with a fan that really stops.

@@ -21,7 +21,7 @@ RUN = "/run/aw/fan"  # only root can write here, and it is empty after a restart
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 
 TEMPS = (10, 20, 30, 40, 50, 60, 70, 80, 90)
-LEAST = (20, 20, 20, 20, 20, 20, 25, 30, 80)  # percent. Above 90 it goes on to full speed at 95, whatever was chosen
+LEAST = (15, 15, 15, 15, 15, 15, 25, 30, 80)  # percent; at 10 one fan kept speeding up and down. Above 90 it goes on to full speed at 95, whatever was chosen
 DEFAULT = [30, 30, 30, 30, 35, 45, 60, 75, 100]
 OLD_TEMPS = {4: (50, 65, 80, 90), 7: (40, 50, 60, 70, 80, 85, 90)}  # until 0.41, and a test version of 0.42
 FULL, HOT, COOL = 95, 90, 55

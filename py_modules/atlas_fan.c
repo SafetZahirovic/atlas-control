@@ -10,6 +10,9 @@
  * second. The firmware does not step in when it gets hot. So the fans go back
  * to automatic when nobody sets a speed for a while, on suspend, on shutdown
  * and when the driver is removed.
+ *
+ * Manual without that adds the last speed to the automatic one. The firmware can
+ * be left like this, by another system for example. So manual only counts as such while this driver holds it.
  */
 #include <linux/bitfield.h>
 #include <linux/bits.h>
@@ -133,6 +136,20 @@ static int atlas_fan_release(struct atlas_fan *data)
 	return ret;
 }
 
+/* Is a fan manual, held by this driver or left like that by somebody else? */
+static bool atlas_fan_any_manual(struct atlas_fan *data)
+{
+	u8 behavior;
+	int fan;
+
+	for (fan = 0; fan < ATLAS_FANS; fan++)
+		if (data->manual[fan] ||
+		    (!atlas_fan_get_behavior(data, fan, &behavior) && behavior == ATLAS_MANUAL))
+			return true;
+
+	return false;
+}
+
 static void atlas_fan_hold(struct work_struct *work)
 {
 	struct atlas_fan *data = container_of(work, struct atlas_fan, hold.work);
@@ -227,7 +244,10 @@ static int atlas_fan_read(struct device *dev, enum hwmon_sensor_types type, u32 
 		ret = atlas_fan_get_behavior(data, channel, &behavior);
 		if (ret)
 			return ret;
-		*val = behavior == ATLAS_MANUAL ? 1 : behavior == ATLAS_AUTO ? 2 : 0;
+		if (behavior == ATLAS_MANUAL && data->manual[channel])
+			*val = 1;
+		else
+			*val = behavior == ATLAS_AUTO ? 2 : 0;
 		return 0;
 	default:
 		return -EOPNOTSUPP;
@@ -281,7 +301,7 @@ static const struct hwmon_chip_info atlas_fan_chip = {
 static void atlas_fan_stop(struct atlas_fan *data)
 {
 	scoped_guard(mutex, &data->lock)
-		if (data->manual[0] || data->manual[1])
+		if (atlas_fan_any_manual(data))
 			atlas_fan_release(data);
 	cancel_delayed_work_sync(&data->hold);
 }
@@ -335,6 +355,12 @@ static int atlas_fan_probe(struct wmi_device *wdev, const void *context)
 	ret = devm_add_action_or_reset(&wdev->dev, atlas_fan_unwind, data);
 	if (ret)
 		return ret;
+
+	scoped_guard(mutex, &data->lock)
+		if (atlas_fan_any_manual(data)) {
+			dev_info(&wdev->dev, "the fans were left on manual, back to automatic\n");
+			atlas_fan_release(data);
+		}
 
 	hwmon = devm_hwmon_device_register_with_info(&wdev->dev, "atlas_fan", data, &atlas_fan_chip, NULL);
 	return PTR_ERR_OR_ZERO(hwmon);
