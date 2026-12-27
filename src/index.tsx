@@ -23,7 +23,7 @@ interface ClockState { on: boolean; error: string | null; problem: string | null
 interface State {
   lights_problem?: string | null;
   supported: boolean; mode?: string | null; fans?: (number | null)[]; temp?: number | null;
-  pad?: PadState; limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; curve?: Curve; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; dock?: DockState; dock_vrr?: DockVrrState; hibernate?: HibernateState; cpu_boost?: { choice: string; error: string | null }; away?: { quiet: boolean; freeze: boolean; now: boolean; problem: string | null }; badge?: boolean; picture?: PictureState; wake?: { on: boolean; error: string | null }; clock?: ClockState; profile?: ProfileState; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
+  pad?: PadState; limit?: number | null; boost?: number | null; charging?: boolean; watts?: number | null; gpu?: { clock: number | null; top: number | null; busy: number | null; held: string | null } | null; custom?: { watts: number; boost: number; speed: string }; steam_tdp?: boolean; fan?: string; curve?: Curve; keep?: boolean; follow?: boolean; lights?: Lights; rumble?: number; soft?: number; overlay?: boolean; screen_off?: boolean; dock?: DockState; dock_vrr?: DockVrrState; hibernate?: HibernateState; cpu_boost?: { choice: string; error: string | null }; gpu_min?: { choice: number; error: string | null }; away?: { quiet: boolean; freeze: boolean; now: boolean; problem: string | null }; badge?: boolean; picture?: PictureState; wake?: { on: boolean; error: string | null }; clock?: ClockState; profile?: ProfileState; vrr?: { on: boolean; running: boolean; low: number | null; high: number | null; busy: boolean } | null; charge?: number | null; error?: string | null;
 }
 const getState = callable<[], State>("get_state");
 const setMode = callable<[string], Result>("set_mode");
@@ -63,6 +63,8 @@ const CPU_BOOST_TEXT: Record<string, string> = {
   capped: "Cooler. The fastest cores stop at 3.1 GHz in every mode. Games that need a lot of the processor can run slower.",
   on: "Normal. Up to 4.7 GHz for short moments, which can cause heat peaks.",
 };
+const setGpuMin = callable<[number], Result>("set_gpu_min");
+const GPU_CLOCKS = [{ data: 0, label: "Automatic" }, ...[1200, 1400, 1600, 1800, 2000, 2200].map((mhz) => ({ data: mhz, label: `${mhz} MHz` }))];
 interface DockState { games: boolean; lines: number; mode: string | null; skip: number[]; docked: boolean; last: { app: number; ok: boolean | null; note: string } | null; error: string | null; anticheat: string; game: { app: number; guard: string | null } | null }
 const setDock = callable<[Partial<DockState>], Result>("set_dock");
 const DOCK_LINES = [{ data: 1080, label: "1080p" }, { data: 1440, label: "1440p" }, { data: 2160, label: "4K" }, { data: 0, label: "Native" }];
@@ -521,7 +523,7 @@ function MainMenu({ away, mode, refresh }: { away: NonNullable<State["away"]>; m
   );
 }
 
-const PARTS: Record<string, string> = { power: "power mode", fans: "fans", boost: "CPU boost", picture: "picture", buttons: "buttons" };
+const PARTS: Record<string, string> = { power: "power mode", fans: "fans", boost: "CPU boost", clock: "lowest graphics clock", picture: "picture", buttons: "buttons" };
 
 function GameSettings({ profile, refresh, onReset }: { profile: ProfileState; refresh: () => Promise<void>; onReset: () => void }) {
   const game = Router.MainRunningApp as any, app = Number(game?.appid ?? 0), name = game?.display_name ?? "this game";
@@ -538,9 +540,9 @@ function GameSettings({ profile, refresh, onReset }: { profile: ProfileState; re
     <PanelSection>
       <PanelSectionRow>
         <ToggleField label={`Own settings for ${name}`} checked={on} onChange={(v) => change(v)}
-          description={!on ? "Power mode, fans, CPU boost, picture and buttons for this game only. Your normal settings are back when you close it."
+          description={!on ? "Power mode, fans, CPU boost, graphics clock, picture and buttons for this game only. Your normal settings are back when you close it."
             : own ? `Only for this game: ${own}. Everything else follows your normal settings.`
-            : "Change the power mode, fans, CPU boost, picture or buttons now, and it only counts for this game."} />
+            : "Change the power mode, fans, CPU boost, graphics clock, picture or buttons now, and it only counts for this game."} />
       </PanelSectionRow>
       {on && own && <PanelSectionRow><Press layout="below" onClick={() => change(true, true)}>Use my normal settings again</Press></PanelSectionRow>}
     </PanelSection>
@@ -1363,6 +1365,14 @@ function Content() {
           <PanelSectionRow>
             <Steps rest label="CPU boost" selectedOption={state.cpu_boost.choice} rgOptions={CPU_BOOSTS} onChange={async (o) => { fail("CPU boost", await setCpuBoost(o.data)); await refresh(); }}
               description={state.cpu_boost.error ? `Not working: ${state.cpu_boost.error}` : CPU_BOOST_TEXT[state.cpu_boost.choice]} />
+          </PanelSectionRow>
+        )}
+        {state.gpu_min && (
+          <PanelSectionRow>
+            <Steps rest label="Lowest graphics clock" selectedOption={state.gpu_min.choice} rgOptions={GPU_CLOCKS} onChange={async (o) => { fail("Graphics clock", await setGpuMin(o.data)); await refresh(); }}
+              description={state.gpu_min.error ? `Not working: ${state.gpu_min.error}`
+                : state.gpu_min.choice ? "The graphics don't go below this while they work. The power limit and the heat protection still come first."
+                : "The driver decides. If the frame rate of a game dips every few seconds, try 2000 MHz with the game's own settings."} />
           </PanelSectionRow>
         )}
         {state.error && <PanelSectionRow><Field label="Controller error" description={state.error} /></PanelSectionRow>}

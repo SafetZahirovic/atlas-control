@@ -239,6 +239,38 @@ def boost_problem():
     return None if read(no_turbo()) == "1" or _tops() else "this processor's top speed can't be changed"
 
 
+# ---- lowest graphics clock ------------------------------------------------
+CLOCKS = (0, 1200, 1400, 1600, 1800, 2000, 2200)  # MHz, 0: as the driver has it
+CLOCK_STEP = 25  # the hardware rounds to steps of 16.7 MHz
+
+
+def _clock_folder():
+    found = sorted(glob.glob("/sys/class/drm/card*/device/tile0/gt0/freq0"))
+    if not found:
+        raise RuntimeError("the graphics clock is not available")
+    return found[0]
+
+
+def lowest_clock():
+    value = read(f"{_clock_folder()}/min_freq") or ""
+    if not value.isdigit():
+        raise RuntimeError("the lowest graphics clock can't be read")
+    return int(value)
+
+
+def set_lowest_clock(mhz):
+    """The driver never asks for less than this while the graphics work. Power and heat limits still go before it.
+    With the driver's own choice the clock can fall to about 1200 MHz for seconds, with power to spare."""
+    folder = _clock_folder()
+    wanted = min(mhz, int(read(f"{folder}/max_freq") or 0) or mhz)
+    if abs(lowest_clock() - wanted) <= CLOCK_STEP:
+        return
+    with open(f"{folder}/min_freq", "w") as f:
+        f.write(str(wanted))
+    if abs(lowest_clock() - wanted) > CLOCK_STEP:
+        raise RuntimeError(f"the graphics kept {lowest_clock()} MHz as the lowest clock")
+
+
 class Graphics:
     """Clock, load and what holds the graphics back, from Intel's xe driver."""
 

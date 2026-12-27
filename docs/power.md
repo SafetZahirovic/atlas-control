@@ -6,6 +6,7 @@
 - [Power modes](#power-modes)
 - [Fans](#fans)
 - [CPU boost](#cpu-boost)
+- [Lowest graphics clock](#lowest-graphics-clock)
 - [In the main menu](#in-the-main-menu)
 - [Battery charge limit](#battery-charge-limit)
 - [Download with screen off](#download-with-screen-off)
@@ -17,7 +18,7 @@
 
 1. Start the game and open the panel.
 2. Turn on **Own settings for ...** at the top. It is there on every tab.
-3. Change the power mode, fans, CPU boost, picture or buttons.
+3. Change the power mode, fans, CPU boost, lowest graphics clock, picture or buttons.
 
 What you change now only counts for this game. Everything else follows your normal settings, and those are back when you close the game. Turning the switch off keeps the game's settings for later.
 
@@ -71,6 +72,16 @@ It protects the device by itself:
 | On | Up to 4.7 GHz | Normal. Short moments can cause heat peaks |
 | Capped | Up to 3.1 GHz | Cooler. Games that need a lot of the processor can run slower |
 | Off | 1.5 to 1.9 GHz | Coolest, but many games run slower |
+
+## Lowest graphics clock
+
+Automatic by default. For games whose frame rate dips every few seconds although there is power to spare.
+
+Intel's driver can let the graphics fall to about 1200 MHz for some seconds, and then they can't keep up. In Hogwarts Legacy at 18 W this happened in 17 of 45 seconds. With 2000 MHz as the lowest clock it did not happen in 45 seconds, and the power use was the same (13.8 W instead of 13.7 W). Tried with one game on one Atlas.
+
+- Use it with the game's [own settings](#own-settings-for-a-game), so light games can still save power.
+- The power limit and the heat protection still come first, so the clock can be lower than this.
+- It rests while *Ultra quiet* is used in the main menu, and while the screen is off during a download.
 
 ## In the main menu
 
