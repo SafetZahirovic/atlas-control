@@ -5,7 +5,7 @@ import atlas_picture as picture
 import atlas_power as power
 
 # what can differ -> the group shown in the panel
-PARTS = {"mode": "power", "custom": "power", "fan": "fans", "cpu_boost": "boost", "picture": "picture", "picture_own": "picture",
+PARTS = {"mode": "power", "custom": "power", "fan": "fans", "cpu_boost": "boost", "gpu_min": "clock", "picture": "picture", "picture_own": "picture",
          "picture_is_own": "picture", "buttons": "buttons"}
 
 
@@ -19,7 +19,7 @@ def choice(options):
 
 def clean(stored, modes, fans, custom):
     """What was read from the disk, without anything that is not valid. custom: checks the custom power mode"""
-    checks = {"mode": choice(modes), "custom": custom, "fan": choice(fans), "cpu_boost": choice(power.BOOSTS), "picture": picture.clean,
+    checks = {"mode": choice(modes), "custom": custom, "fan": choice(fans), "cpu_boost": choice(power.BOOSTS), "gpu_min": choice(power.CLOCKS), "picture": picture.clean,
               "picture_own": lambda v: None if v is None else picture.clean(v), "picture_is_own": bool, "buttons": buttons.clean}
     out = {}
     for app, profile in (stored if isinstance(stored, dict) else {}).items():
