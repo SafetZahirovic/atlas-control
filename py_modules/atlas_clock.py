@@ -21,6 +21,7 @@ WRONG = 1.0  # seconds
 EVERY, PAUSE = 10, 60
 ASK = (8, 12, 20, 40) + (60,) * 12  # seconds between looking for the right time after waking
 STATS = "/sys/power/suspend_stats/"
+IDLE = "/sys/devices/system/cpu/cpuidle/low_power_idle_system_residency_us"
 
 
 def tick():
@@ -59,6 +60,15 @@ def number(path):
     return int(text) if text and text.lstrip("-").isdigit() else None
 
 
+def deep_minutes(start, now):
+    """Before Linux 7.4, total_hw_sleep loses 71.6 minutes (2^32 microseconds) each time a sleep passes that length. The
+    processor's own counter doesn't, but it starts again at 0 when the device was off."""
+    for name in ("idle", "deep"):
+        if None not in (start[name], now[name]) and (now[name] >= start[name] or name == "deep"):
+            return max(0, now[name] - start[name]) / 6e7
+    return None
+
+
 def restored():
     """How often this session was loaded from the SSD after hibernation"""
     said = system.ask("journalctl", "-k", "-b", "-o", "cat", "--no-pager", "-g", "Restoring platform NVS memory")
@@ -71,7 +81,7 @@ def look():
     kind = "charge" if number(f"{battery}/charge_full") else "energy"
     now, full = number(f"{battery}/{kind}_now"), number(f"{battery}/{kind}_full")
     raw = time.clock_gettime(time.CLOCK_MONOTONIC_RAW)  # even, also while chrony changes the speed
-    return {"clock": time.time(), "raw": raw, "deep": number(STATS + "total_hw_sleep"),
+    return {"clock": time.time(), "raw": raw, "idle": number(IDLE), "deep": number(STATS + "total_hw_sleep"),
             "count": number(STATS + "success"), "restored": restored(), "battery": now / full * 100 if now is not None and full else None,
             "plugged": any(system.read(f) == "1" for f in glob.glob("/sys/class/power_supply/A*/online"))}
 
@@ -141,7 +151,7 @@ class Clock(sleep.Watch):
             hibernated = now["restored"] > start["restored"]
             self.last = {
                 "slept": slept or hibernated, "hibernated": hibernated, "direct": hibernated and slept is False, "minutes": None, "plugged": start["plugged"] or now["plugged"],
-                "deep": None if None in (start["deep"], now["deep"]) else max(0, now["deep"] - start["deep"]) / 6e7,
+                "deep": deep_minutes({**start, "idle": None} if hibernated else start, now),
                 "used": None if None in (start["battery"], now["battery"]) else round(start["battery"] - now["battery"], 1),
                 "blame": None if hibernated or slept is not False else system.read(STATS + "last_failed_dev") or None}
             for wait in ASK:
